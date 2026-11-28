@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "reference_commit": "c28cc6c30a9fd91e18718b15c53ee36f465aa98c",
+  "elf_count": 160,
+  "elf_inventory_sha256": "92774b00acae5cf14910f2f73cdd332575d52231cb188a4342fefe0b222925ff",
+  "python_source_count": 2052,
+  "python_inventory_sha256": "29280f8c446e4a67830bcdc3c2938833df754d93400b75a4fac7e00bc328119f",
+  "application_source_sha256": "sha256:35860690842f9140a8e5c8d9d25e7d7d06a71ad784d49c2dbfc368af032568eb",
+  "direct_consumers": [
+    "usr/bin/ssl_client",
+    "usr/lib/engines-3/afalg.so",
+    "usr/lib/engines-3/loader_attic.so",
+    "usr/lib/engines-3/padlock.so",
+    "usr/lib/krb5/plugins/preauth/spake.so",
+    "usr/lib/libapk.so.3.0.0",
+    "usr/lib/libssl.so.3",
+    "usr/lib/ossl-modules/legacy.so",
+    "usr/local/lib/python3.12/lib-dynload/_hashlib.cpython-312-x86_64-linux-musl.so",
+    "usr/local/lib/python3.12/lib-dynload/_ssl.cpython-312-x86_64-linux-musl.so"
+  ],
+  "effective_filesystem_entries": 5281,
+  "effective_filesystem_sha256": "0fce81a037df9d1a323363051fee043a27ff4d205bf87a4d15d301d6b22203f8",
+  "reviewed_previous_archive_artifact_sha256": "af8300ff93a98c659f1e34977b986062f9ed920efe31a509a2993d1df8173224",
+  "reference_diagnostic_artifact_id": 15280111660,
+  "reference_diagnostic_artifact_sha256": "sha256:fa3cd62d9b11aa50daf52be87b0664e57ca9ddbf58d9daeb75a97cae33953a69"
+}
