@@ -70,7 +70,7 @@
       "impact_statement": "The application does not enable DANE or accept TLSA records. The complete native ELF inventory rejects imported SSL_dane APIs; the vulnerable combined DANE/traditional PKI validation path is absent."
     }
   },
-  "issued_at": "2026-11-25T10:00:00Z",
+  "issued_at": "2026-11-28T20:41:42Z",
   "author": "https://github.com/milos-plavsic",
   "role": "Document Creator"
 }
