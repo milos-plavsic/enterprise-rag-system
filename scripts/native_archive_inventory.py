@@ -15,6 +15,13 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 SYSTEM_TLS = {"libssl.so.3", "libcrypto.so.3"}
+# Only imports into vulnerable OpenSSL API families are rejected. This is a
+# native binary negative control, not a claim about all possible reachability
+# through libcrypto's internal implementation.
+REJECT_NATIVE_OPENSSL_IMPORTS = (
+    "PEM_X509_INFO_read", "CMS_", "PKCS7_", "SSL_dane_",
+    "SSL_CTX_set_cert_flags", "OSSL_QUIC_",
+)
 PYTHON_PREFIX = "usr/local/lib/python3.12/"
 MAX_FILE = 128 * 1024 * 1024
 
@@ -155,6 +162,18 @@ def consumer_paths(elf):
         reached = expanded
 
 
+def sensitive_openssl_imports(elf):
+    """Return affected native API import sites across every image ELF."""
+    return {
+        path: hits
+        for path, row in sorted(elf.items())
+        if (hits := sorted(
+            symbol for symbol in row.get("undefined_symbols", [])
+            if symbol.startswith(REJECT_NATIVE_OPENSSL_IMPORTS)
+        ))
+    }
+
+
 def normalized_filesystem(files):
     """Require the absence of unreviewed install-generated runtime artifacts.
 
@@ -186,6 +205,10 @@ def observed_baseline(elf, sources, identity, effective_filesystem):
 
 
 def verify_baseline(elf, sources, identity, baseline, effective_filesystem):
+    affected_imports = sensitive_openssl_imports(elf)
+    if affected_imports:
+        raise ValueError("native review disallowed OpenSSL API imports: "
+                         + json.dumps(affected_imports, sort_keys=True))
     observed = observed_baseline(elf, sources, identity, effective_filesystem)
     mismatches = [key for key, value in observed.items() if baseline.get(key) != value]
     if mismatches:

@@ -3,7 +3,7 @@ import json
 import tarfile
 
 import pytest
-from scripts.native_archive_inventory import consumer_paths, digest, observed_baseline, verify_baseline, safe_name, inventory
+from scripts.native_archive_inventory import consumer_paths, digest, observed_baseline, verify_baseline, safe_name, inventory, sensitive_openssl_imports
 
 
 def fixture():
@@ -218,3 +218,23 @@ def test_same_path_directory_metadata_update_keeps_lower_children(tmp_path):
     _, _, _, filesystem = inventory(archive)
     assert filesystem["var/node"][0] == "directory"
     assert "var/node/current" in filesystem
+
+
+@pytest.mark.parametrize("symbol", [
+    "PEM_X509_INFO_read_bio", "PEM_X509_INFO_read",
+    "CMS_verify", "PKCS7_verify", "SSL_dane_enable",
+    "SSL_CTX_set_cert_flags", "OSSL_QUIC_client_method",
+])
+def test_full_elf_inventory_blocks_affected_openssl_api_imports(symbol):
+    elf, sources, identity, baseline, filesystem = fixture()
+    elf["extension"]["undefined_symbols"] = [symbol]
+    assert sensitive_openssl_imports(elf) == {"extension": [symbol]}
+    with pytest.raises(ValueError, match="disallowed OpenSSL API imports"):
+        verify_baseline(elf, sources, identity, baseline, filesystem)
+
+
+def test_unrelated_openssl_imports_do_not_bypass_drift_checks():
+    elf, sources, identity, baseline, filesystem = fixture()
+    elf["ssl"]["undefined_symbols"] = ["SSL_new", "EVP_DigestUpdate"]
+    assert sensitive_openssl_imports(elf) == {}
+    verify_baseline(elf, sources, identity, baseline, filesystem)

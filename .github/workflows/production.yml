@@ -46,6 +46,10 @@ jobs:
         run: >-
           docker run --rm --network none --entrypoint python rag-candidate:${GITHUB_SHA}
           -c 'import shutil, sqlite3; assert sqlite3.sqlite_version_info >= (3,54,1); assert shutil.which("sqlite3") is None'
+      - name: Verify affected native PEM consumers are physically absent
+        run: >-
+          docker run --pull never --rm --network none --entrypoint python rag-candidate:${GITHUB_SHA}
+          -c 'from pathlib import Path; assert not Path("/usr/bin/c_rehash").exists(); assert not Path("/usr/lib/krb5/plugins/tls/k5tls.so").exists()'
       - name: Exercise deployment, policy and restore
         run: python3 scripts/deployment_smoke.py rag-candidate:${GITHUB_SHA}
       - name: Install digest-verified Grype and Syft binaries
