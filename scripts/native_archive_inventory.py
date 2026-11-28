@@ -21,6 +21,8 @@ SYSTEM_TLS = {"libssl.so.3", "libcrypto.so.3"}
 REJECT_NATIVE_OPENSSL_IMPORTS = (
     "PEM_X509_INFO_read", "CMS_", "PKCS7_", "SSL_dane_",
     "SSL_CTX_set_cert_flags", "OSSL_QUIC_",
+    "SSL_new_stream", "SSL_accept_stream", "SSL_stream_",
+    "SSL_handle_events", "SSL_set_initial_peer_addr",
 )
 PYTHON_PREFIX = "usr/local/lib/python3.12/"
 MAX_FILE = 128 * 1024 * 1024

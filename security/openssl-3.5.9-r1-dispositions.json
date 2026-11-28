@@ -18,7 +18,7 @@
         "no_direct_pem_stack_api",
         "python_tls_ca_loader_only"
       ],
-      "impact_statement": "Application code makes no direct PEM_X509_INFO calls or native OpenSSL calls. System OpenSSL is reached through CPython TLS certificate loading, whose OpenSSL caller passes a NULL stack; OpenSSL states that path is not affected."
+      "impact_statement": "Application code does not call PEM_X509_INFO APIs. The full-image ELF inventory now rejects imports into the affected PEM_X509_INFO_read family, and the unused c_rehash and Kerberos TLS importers were physically removed. The observed CPython TLS CA loader path passes a NULL caller stack; no direct native PEM-stack application path is present."
     },
     "CVE-2026-107494": {
       "status": "not_affected",
@@ -35,7 +35,7 @@
         "no_cms_pkcs7_api",
         "no_crl_check_configuration"
       ],
-      "impact_statement": "The product does not process CMS or PKCS#7 SignedData and does not enable CRL checking. The attacker-controlled CMS/PKCS#7 verification path described by OpenSSL is absent."
+      "impact_statement": "The product does not process CMS or PKCS#7 SignedData and does not enable CRL checking. The full-image ELF gate also rejects imported CMS/PKCS7 APIs; the attack-controlled verification path in this advisory is absent from the reviewed application."
     },
     "CVE-2026-124709": {
       "status": "not_affected",
@@ -51,7 +51,7 @@
       "required_invariants": [
         "no_suite_b_certificate_flag"
       ],
-      "impact_statement": "The production service does not configure an OpenSSL TLS server or call SSL_CTX_set_cert_flags with SSL_CERT_FLAG_SUITEB_128_LOS, so the affected TLS 1.3 server key-share path is absent."
+      "impact_statement": "The application does not configure an OpenSSL TLS server or Suite B certificate flags; the full-image native ELF gate rejects SSL_CTX_set_cert_flags imports. The affected TLS 1.3 key-share path is not part of the reviewed service."
     },
     "CVE-2026-84785": {
       "status": "not_affected",
@@ -67,7 +67,7 @@
       "required_invariants": [
         "no_dane_api"
       ],
-      "impact_statement": "The product does not use OpenSSL DANE APIs or TLSA records, so the affected DANE client validation path is absent."
+      "impact_statement": "The application does not enable DANE or accept TLSA records. The complete native ELF inventory rejects imported SSL_dane APIs; the vulnerable combined DANE/traditional PKI validation path is absent."
     }
   },
   "issued_at": "2026-11-25T10:00:00Z",

@@ -4,13 +4,13 @@ This document records the candidate assessment and the evidence required before 
 new base image or vulnerability disposition can be accepted. It is not a
 production certification or release approval.
 
-## Current OpenSSL disposition (25 November 2026)
+## Current OpenSSL disposition (28 November 2026)
 
 The production candidate uses exact Alpine `libssl3=3.5.9-r1` and
 `libcrypto3=3.5.9-r1`. OpenSSL upstream rates the seven reviewed 17/24 November advisories Low,
 while the distribution/scanner feed used by CI reports them High. OpenSSL fixes
 the 3.5 branch in 3.5.10; the evaluated Alpine v3.24 repository did not yet
-provide that package when checked on 25 November 2026.
+provide that package when checked on 28 November 2026.
 
 The repository therefore uses product-specific reachability evidence rather than
 a broad CVE allowlist. The exact reviewed scope is stored in
@@ -167,7 +167,7 @@ Grype v0.110.0 and Syft v1.42.3 are acquired directly from immutable GitHub rele
 
 The Buildx `--load` exporter and Docker Engine `save` can serialise image manifests differently, including OCI vs Docker media types. The verified archive and Buildx manifest digests are recorded separately. Mismatch is only accepted if Buildx's config digest matches the independently verified image config, which commits to rootfs diff IDs; every archived layer's compressed digest and decompressed diff ID is validated. Runtime Docker inspection and scanner configuration identity remain independent checks. Divergent manifest digests must never be presented as byte-equal artifacts.
 
-The native gate now pins the effective filesystem's entire 6,413-entry reviewed baseline (file contents, directory and link entries, modes and numeric owners), rather than only ELF and Python source subsets. Changes to startup configuration and indirectly loaded native code therefore require re-review. This remains a drift detector, not proof of non-reachability of every OpenSSL path.
+The earlier native-gate implementation pinned the effective filesystem's then-current 6,413-entry reviewed baseline (file contents, directory and link entries, modes and numeric owners), rather than only ELF and Python source subsets. Changes to startup configuration and indirectly loaded native code therefore require re-review. This remains a drift detector, not proof of non-reachability of every OpenSSL path.
 
 The Grype/Syft checksum manifests are also authenticated using Sigstore Cosign v3.1.6, whose executable is itself digest-pinned. Verification checks the Fulcio certificate's GitHub Actions OIDC issuer and Anchore source-workflow identity, and validates each binary against the signed checksum manifest. Failure is fatal. Trusted transparency-log verification remains enabled; no insecure bypass is used.
 
@@ -188,3 +188,40 @@ A direct review of the successful 27 November `docker buildx build --load` metad
 ### Final native/VEX release binding
 
 The production gate now independently checks that the full accepted filesystem inventory matches the exact reviewed baseline, including the content digest of startup files and all ELF/Python source entries, and that its archive/OCI image identities match the final release decisions and VEX product hashes. It emits `rag-native-release-binding.json`, which is included in the authenticated release checksum manifest and is mandatory for a passing production image job. Adversarial unit tests change the effective filesystem, library inventory, source identity, scanner decisions and VEX claims; each must fail closed. This is a deterministic evidence consistency gate, not a proof that every native OpenSSL code path is unreachable, and it cannot replace separate security review.
+
+### 28 November: native PEM exposure and reproducible locked account
+
+A review of the **actual** 27 November complete ELF inventory found two
+unnecessary native importers of the OpenSSL PEM_X509_INFO_read API family:
+`/usr/bin/c_rehash` and `/usr/lib/krb5/plugins/tls/k5tls.so`. The production
+image now removes both, fails its build if their expected paths disappear
+unexpectedly, and verifies the removals in the production workflow. The
+full-image ELF gate rejects imports from the reviewed high-risk PEM, CMS,
+PKCS#7, DANE, Suite-B certificate and QUIC API families, independently of
+application source-marker checks. These negative controls constrain native
+exposure but do not establish that every internal OpenSSL execution path is
+unreachable; the seven version-scoped dispositions remain conditional.
+
+The first candidate after removal (commit `f5761c67ac7d166fe2df704018944c9f3e959875`)
+correctly failed the unchanged baseline. Full filesystem comparison found
+exactly two deleted ELF files and one changed `/etc/shadow` content hash.
+The only shadow difference was the build-date-derived last-change field for
+the locked service account (20784 to 20785). The Dockerfile now deterministically
+sets that field to zero while preserving the locked password and file mode.
+
+The subsequent candidate at commit `c28cc6c30a9fd91e18718b15c53ee36f465aa98c`
+again deliberately failed the old baseline and emitted GitHub artifact
+`15280111660` (ZIP SHA-256
+`fa3cd62d9b11aa50daf52be87b0664e57ca9ddbf58d9daeb75a97cae33953a69`).
+Comparison of all 5,283 previously reviewed filesystem entries found exactly
+the same two removals and the one intended locked-account normalisation:
+**zero additions, zero other content changes, and no permission or ownership
+changes**. The complete accepted reference is therefore now 160 ELF objects,
+2,052 Python sources, 10 direct OpenSSL consumers, and 5,281 filesystem
+entries. Its observed ELF hash is
+`92774b00acae5cf14910f2f73cdd332575d52231cb188a4342fefe0b222925ff`,
+and its filesystem hash is
+`0fce81a037df9d1a323363051fee043a27ff4d205bf87a4d15d301d6b22203f8`.
+A *new* exact-head production build must reproduce these values before the
+release gate passes; this diagnostic is evidence for the baseline update,
+not a substitute for a successful independent rerun.

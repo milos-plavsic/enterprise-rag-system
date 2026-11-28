@@ -224,6 +224,9 @@ def test_same_path_directory_metadata_update_keeps_lower_children(tmp_path):
     "PEM_X509_INFO_read_bio", "PEM_X509_INFO_read",
     "CMS_verify", "PKCS7_verify", "SSL_dane_enable",
     "SSL_CTX_set_cert_flags", "OSSL_QUIC_client_method",
+    "SSL_new_stream", "SSL_accept_stream",
+    "SSL_stream_conclude", "SSL_handle_events",
+    "SSL_set_initial_peer_addr",
 ])
 def test_full_elf_inventory_blocks_affected_openssl_api_imports(symbol):
     elf, sources, identity, baseline, filesystem = fixture()
