@@ -24,6 +24,10 @@ WORKDIR /app
 RUN addgroup -S -g 10001 appuser \
     && adduser -S -D -H -u 10001 -G appuser appuser \
     && install -d -o appuser -g appuser -m 0700 /var/lib/rag /run/rag-parser
+# Alpine adduser records the build date in shadow's last-change field.
+# Keep the non-login account locked and normalise that metadata to avoid
+# host-date-dependent image and reviewed-filesystem digests.
+RUN python -c 'from pathlib import Path; p=Path("/etc/shadow"); rows=p.read_text().splitlines(); found=[(i, row.split(":")) for i, row in enumerate(rows) if row.startswith("appuser:")]; assert len(found)==1; i, fields=found[0]; assert len(fields)==9 and fields[1]=="!" and fields[2].isdigit(); fields[2]="0"; rows[i]=":".join(fields); p.write_text(chr(10).join(rows)+chr(10)); assert p.stat().st_mode & 0o777 == 0o640'
 COPY requirements-runtime.lock .
 RUN python -m pip install --no-cache-dir --no-compile --only-binary=:all: --require-hashes -r requirements-runtime.lock \
     && find /usr/local/lib/python3.12/site-packages -type f -name '*.pyc' -delete \
