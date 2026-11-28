@@ -34,8 +34,8 @@ COPY identity_policy.py disaster_recovery.py document_source.py reference_rankin
 # They are not on the production API or isolated Python PDF parser path.
 # Fail the build if the expected package layout changes rather than silently
 # accepting a different, unreviewed image.
-RUN test -f /usr/bin/c_rehash && test -f /usr/lib/krb5/plugins/tls/k5tls.so \\
-    && rm /usr/bin/c_rehash /usr/lib/krb5/plugins/tls/k5tls.so \\
+RUN test -f /usr/bin/c_rehash && test -f /usr/lib/krb5/plugins/tls/k5tls.so \
+    && rm /usr/bin/c_rehash /usr/lib/krb5/plugins/tls/k5tls.so \
     && test ! -e /usr/bin/c_rehash && test ! -e /usr/lib/krb5/plugins/tls/k5tls.so
 USER 10001:10001
 EXPOSE 8000
