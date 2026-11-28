@@ -78,9 +78,13 @@ def inventory(archive):
                     path = safe_name(member.name)
                     parent, _, base = path.rpartition("/")
                     if base == ".wh..wh..opq":
+                        # Root-level opaque whiteouts remove every lower-layer
+                        # entry. A nested opaque whiteout removes only its
+                        # descendants, preserving the parent directory.
+                        prefix = parent + "/" if parent else ""
                         for table in (elf, sources, links, effective_filesystem):
                             for key in list(table):
-                                if key.startswith(parent + "/"):
+                                if key.startswith(prefix):
                                     del table[key]
                     elif base.startswith(".wh."):
                         remove((parent + "/" if parent else "") + base[4:], True)
@@ -89,9 +93,17 @@ def inventory(archive):
                     if PurePosixPath(path).name.startswith(".wh."):
                         continue
                     if member.isdir():
+                        # Preserve descendants for a directory metadata update,
+                        # but never leave child entries behind when a directory
+                        # replaces a lower-layer non-directory object.
+                        old = effective_filesystem.get(path)
+                        if old is not None and old[0] != "directory":
+                            remove(path, True)
                         effective_filesystem[path] = ("directory", None, member.mode, member.uid, member.gid)
                         continue
-                    remove(path, not member.isfile())
+                    # A regular file, symlink or hardlink can replace a
+                    # lower-layer directory. Its former children must vanish.
+                    remove(path, True)
                     metadata = (member.mode, member.uid, member.gid)
                     if member.issym():
                         links[path] = {"type": "symlink", "target": member.linkname}

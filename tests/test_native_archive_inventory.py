@@ -137,3 +137,84 @@ def test_duplicate_layer_paths_are_rejected(tmp_path):
     with pytest.raises(ValueError, match="duplicate OCI layer"):
         inventory(make_test_archive(tmp_path, [
             tarfile.TarInfo("usr/bin/tool"), tarfile.TarInfo("usr/bin/tool")]))
+
+
+def make_layered_archive(tmp_path, layers):
+    """Construct a real multilayer Docker save for overlay-order regressions."""
+    outer_path = tmp_path / "layered-image.tar"
+    entries = []
+    layer_blobs = []
+    for index, records in enumerate(layers):
+        name = f"layer-{index}.tar"
+        entries.append(name)
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as layer:
+            for kind, path in records:
+                member = tarfile.TarInfo(path)
+                if kind == "directory":
+                    member.type = tarfile.DIRTYPE
+                    member.mode = 0o755
+                    layer.addfile(member)
+                else:
+                    # OCI whiteouts are zero-byte regular files.
+                    content = b"" if kind == "whiteout" else ("content:" + path).encode()
+                    member.mode = 0o644
+                    member.size = len(content)
+                    layer.addfile(member, io.BytesIO(content))
+        layer_blobs.append((name, buffer.getvalue()))
+    manifest = json.dumps([{"Layers": entries}]).encode()
+    with tarfile.open(outer_path, mode="w") as archive:
+        for name, data in [("manifest.json", manifest), *layer_blobs]:
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return outer_path
+
+
+def test_root_opaque_whiteout_removes_all_lower_layer_entries(tmp_path):
+    archive = make_layered_archive(tmp_path, [
+        [("file", "etc/secret"), ("file", "usr/bin/old")],
+        [("whiteout", ".wh..wh..opq"), ("file", "app/new")],
+    ])
+    _, _, _, filesystem = inventory(archive)
+    assert set(filesystem) == {"app/new"}
+
+
+def test_nested_opaque_whiteout_removes_only_descendants(tmp_path):
+    archive = make_layered_archive(tmp_path, [
+        [("directory", "etc"), ("file", "etc/old"),
+         ("file", "var/preserved")],
+        [("whiteout", "etc/.wh..wh..opq"), ("file", "etc/new")],
+    ])
+    _, _, _, filesystem = inventory(archive)
+    assert set(filesystem) == {"etc", "etc/new", "var/preserved"}
+
+
+def test_regular_file_replacing_directory_removes_lower_children(tmp_path):
+    archive = make_layered_archive(tmp_path, [
+        [("directory", "var/node"), ("file", "var/node/secret")],
+        [("file", "var/node")],
+    ])
+    _, _, _, filesystem = inventory(archive)
+    assert filesystem["var/node"][0] == "file"
+    assert "var/node/secret" not in filesystem
+
+
+def test_directory_replacing_file_has_no_stale_file_entry(tmp_path):
+    archive = make_layered_archive(tmp_path, [
+        [("file", "var/node")],
+        [("directory", "var/node"), ("file", "var/node/current")],
+    ])
+    _, _, _, filesystem = inventory(archive)
+    assert filesystem["var/node"][0] == "directory"
+    assert "var/node/current" in filesystem
+
+
+def test_same_path_directory_metadata_update_keeps_lower_children(tmp_path):
+    archive = make_layered_archive(tmp_path, [
+        [("directory", "var/node"), ("file", "var/node/current")],
+        [("directory", "var/node")],
+    ])
+    _, _, _, filesystem = inventory(archive)
+    assert filesystem["var/node"][0] == "directory"
+    assert "var/node/current" in filesystem
