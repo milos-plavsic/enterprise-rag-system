@@ -75,11 +75,59 @@ function Assert-PolicyRequestShape {
             if ([string]::IsNullOrWhiteSpace([string]$Check.context)) {
                 throw "Invalid canonical policy: every required status check needs a non-empty context."
             }
-            if ($null -eq $Check.PSObject.Properties["app_id"] -or $null -eq $Check.app_id) {
+            $AppIdProperty = $Check.PSObject.Properties["app_id"]
+            if ($null -eq $AppIdProperty -or $null -eq $AppIdProperty.Value) {
                 throw "Invalid canonical policy: every app-bound required status check needs an app_id."
+            }
+            if ($AppIdProperty.Value -isnot [int] -and $AppIdProperty.Value -isnot [long]) {
+                throw "Invalid canonical policy: every app_id must be an integer."
             }
         }
     }
+}
+
+function Get-ValidatedStatusCheckKeys {
+    param(
+        [Parameter(Mandatory = $true)] [object]$Checks,
+        [Parameter(Mandatory = $true)] [string]$Context
+    )
+
+    if ($null -eq $Checks) {
+        throw "Verification unverified: $Context collection is missing or null."
+    }
+
+    $Items = @($Checks)
+    if ($Items.Count -eq 0) {
+        throw "Verification unverified: $Context collection is empty."
+    }
+
+    $Seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $Keys = @()
+    foreach ($Check in $Items) {
+        if ($null -eq $Check) {
+            throw "Verification unverified: $Context contains a null entry."
+        }
+        $ContextValue = Get-RequiredPropertyValue $Check "context" $Context
+        if ($ContextValue -isnot [string] -or [string]::IsNullOrWhiteSpace($ContextValue)) {
+            throw "Verification unverified: $Context.context must be a non-empty string."
+        }
+
+        $AppIdProperty = $Check.PSObject.Properties["app_id"]
+        if ($null -eq $AppIdProperty) {
+            throw "Verification unverified: $Context.app_id property is missing."
+        }
+        $AppId = $AppIdProperty.Value
+        if ($null -ne $AppId -and $AppId -isnot [int] -and $AppId -isnot [long]) {
+            throw "Verification unverified: $Context.app_id must be an integer or null."
+        }
+
+        $Key = "$ContextValue|$AppId"
+        if (-not $Seen.Add($Key)) {
+            throw "Verification unverified: $Context contains duplicate context/App ID pair '$Key'."
+        }
+        $Keys += $Key
+    }
+    return ,$Keys
 }
 
 function Assert-NoActors {
@@ -170,13 +218,12 @@ function Assert-BranchProtectionMatchesPolicy {
     }
 
     $ExpectedChecks = @(
-        $Expected.required_status_checks.checks |
-            ForEach-Object { "$($_.context)|$($_.app_id)" } |
+        Get-ValidatedStatusCheckKeys $Expected.required_status_checks.checks "canonical required status checks" |
             Sort-Object
     )
+    $ActualCheckEntries = Get-RequiredPropertyValue $ActualStatusChecks "checks" "required_status_checks"
     $ActualChecks = @(
-        $Actual.required_status_checks.checks |
-            ForEach-Object { "$($_.context)|$($_.app_id)" } |
+        Get-ValidatedStatusCheckKeys $ActualCheckEntries "live required status checks" |
             Sort-Object
     )
     $Diff = @(Compare-Object -ReferenceObject $ExpectedChecks -DifferenceObject $ActualChecks)
@@ -238,7 +285,11 @@ if ($SelfTest) {
         @{ Name = "required_conversation_resolution"; Apply = { param($x) $x.required_conversation_resolution.enabled = -not $x.required_conversation_resolution.enabled } },
         @{ Name = "lock_branch"; Apply = { param($x) $x.lock_branch.enabled = -not $x.lock_branch.enabled } },
         @{ Name = "allow_fork_syncing"; Apply = { param($x) $x.allow_fork_syncing.enabled = -not $x.allow_fork_syncing.enabled } },
-        @{ Name = "required_checks"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks | Select-Object -Skip 1) } }
+        @{ Name = "required_checks"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks | Select-Object -Skip 1) } },
+        @{ Name = "status_check_app_id_string"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = [string]$x.required_status_checks.checks[0].app_id } },
+        @{ Name = "status_check_context_empty"; Apply = { param($x) $x.required_status_checks.checks[0].context = " " } },
+        @{ Name = "status_check_duplicate_pair"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks) + @($x.required_status_checks.checks[0]) } },
+        @{ Name = "status_check_null_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = $null } }
     )
 
     foreach ($Case in $Cases) {
