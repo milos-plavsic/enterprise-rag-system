@@ -284,6 +284,32 @@ if ($SelfTest) {
         throw "Self-test failed: verifier accepted missing required_pull_request_reviews object."
     }
 
+    $MissingStrict = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $MissingStrict.required_status_checks.PSObject.Properties.Remove("strict")
+    $Rejected = $false
+    try {
+        Assert-BranchProtectionMatchesPolicy $Expected $MissingStrict $BranchFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: verifier accepted missing required_status_checks.strict."
+    }
+
+    $MissingAdminEnabled = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $MissingAdminEnabled.enforce_admins.PSObject.Properties.Remove("enabled")
+    $Rejected = $false
+    try {
+        Assert-BranchProtectionMatchesPolicy $Expected $MissingAdminEnabled $BranchFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: verifier accepted missing enforce_admins.enabled."
+    }
+
     $MissingAdminControl = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
     $MissingAdminControl.PSObject.Properties.Remove("enforce_admins")
     $Rejected = $false
