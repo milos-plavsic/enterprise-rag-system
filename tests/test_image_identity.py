@@ -98,6 +98,8 @@ def test_links_archive_config_to_validated_scanner_manifest(tmp_path):
     assert receipt["config_digest"] == CONFIG
     assert receipt["buildx_config_digest"] == CONFIG
     assert receipt["buildx_manifest_digest"] == BUILD_MANIFEST
+    assert receipt["buildx_metadata_status"] == "verified"
+    assert receipt["buildx_metadata_missing_fields"] == []
     assert receipt["manifest_digest"] == BUILD_MANIFEST
     assert receipt["scanner_manifest_digest"] == report()["source"]["target"]["manifestDigest"]
     assert receipt["scanner_manifest_digest"] != receipt["manifest_digest"]
@@ -130,6 +132,20 @@ def test_missing_buildx_digest_fields_are_allowed_when_archive_and_grype_agree(t
     receipt = identity({}, report(), REF, archive)
     assert receipt["config_digest"] == CONFIG
     assert receipt["buildx_config_digest"] is None
+    assert receipt["buildx_manifest_digest"] is None
+    assert receipt["buildx_metadata_status"] == "unavailable"
+    assert receipt["buildx_metadata_missing_fields"] == [
+        "containerimage.config.digest", "containerimage.digest"
+    ]
+
+
+def test_partial_buildx_metadata_is_explicitly_recorded(tmp_path):
+    metadata = {"containerimage.config.digest": CONFIG}
+    archive = archive_identity(docker_archive(tmp_path), REF)
+    receipt = identity(metadata, report(), REF, archive)
+    assert receipt["buildx_metadata_status"] == "partial"
+    assert receipt["buildx_metadata_missing_fields"] == ["containerimage.digest"]
+    assert receipt["buildx_config_digest"] == CONFIG
     assert receipt["buildx_manifest_digest"] is None
 
 
