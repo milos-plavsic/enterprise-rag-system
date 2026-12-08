@@ -234,6 +234,10 @@ def test_release_vex_is_manifest_bound_stable_and_marks_fixes():
     assert len(first["statements"]) == 14
     assert all(row["status"] == "fixed" for row in first["statements"])
     assert all("justification" not in row for row in first["statements"])
+    assert not any(
+        row["vulnerability"]["name"] == "CVE-2026-119586"
+        for row in first["statements"]
+    )
     product = first["statements"][0]["products"][0]
     assert product["hashes"]["sha-256"] == "b" * 64
     assert all(component["@id"].startswith("pkg:apk/alpine/") for component in product["subcomponents"])
@@ -245,6 +249,23 @@ def test_release_vex_is_manifest_bound_stable_and_marks_fixes():
         "pkg:apk/alpine/busybox-binsh@1.37.0-r32?arch=x86_64",
         "pkg:apk/alpine/ssl_client@1.37.0-r32?arch=x86_64",
     }
+
+
+def test_sqlite_not_affected_is_authoritative_in_decisions_not_release_vex():
+    decisions = evaluate(
+        grype(gmatch("CVE-2026-119586", "sqlite-libs", "3.54.1-r0")),
+        trivy(tmatch("CVE-2026-119586", "sqlite-libs", "3.54.1-r0")),
+        evidence(), policy(), identity(),
+    )
+    assert len(decisions["resolved"]) == 2
+    assert all(row["disposition"] == "not_affected" for row in decisions["resolved"])
+    assert not decisions["unresolved"]
+
+    vex = release_vex(policy(), evidence(), identity(), GENERATOR, GENERATOR)
+    assert not any(
+        row["vulnerability"]["name"] == "CVE-2026-119586"
+        for row in vex["statements"]
+    )
 
 
 def test_release_vex_generator_change_changes_document_id():
