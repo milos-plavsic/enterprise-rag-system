@@ -9,10 +9,10 @@ RUN test "$(apk --print-arch)" = x86_64 \
     && apk add --no-cache /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk \
     && rm /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk
 # Install exact vendor-signed stable OpenSSL package revisions together.
-# The high/critical scan remains mandatory; this revision does not resolve every advisory.
+# OpenSSL 3.5.10 is the upstream security patch release for the 13 CVEs enumerated in the reviewed release record. The dual-scanner gate remains mandatory.
 RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
-    'libcrypto3=3.5.9-r1' 'libssl3=3.5.9-r1' \
-    && apk info -e 'libcrypto3=3.5.9-r1' 'libssl3=3.5.9-r1'
+    'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' \
+    && apk info -e 'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0'
 
 FROM patched
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production
