@@ -184,6 +184,16 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
         raise ValueError("Grype timestamp missing")
 
     manifest_hex = canonical_manifest.split(":", 1)[1]
+    buildx_missing_fields = []
+    if build_config is None:
+        buildx_missing_fields.append("containerimage.config.digest")
+    if build_manifest is None:
+        buildx_missing_fields.append("containerimage.digest")
+    buildx_metadata_status = (
+        "verified" if not buildx_missing_fields
+        else "partial" if len(buildx_missing_fields) == 1
+        else "unavailable"
+    )
     return {
         "schema": 1,
         "source_repository": f"https://github.com/{REPOSITORY}",
@@ -198,6 +208,8 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
         "config_digest": config,
         "buildx_manifest_digest": build_manifest,
         "buildx_config_digest": build_config,
+        "buildx_metadata_status": buildx_metadata_status,
+        "buildx_metadata_missing_fields": buildx_missing_fields,
         "buildx_media_type": (
             descriptor.get("mediaType") if isinstance(descriptor, dict) else None
         ),
