@@ -4,41 +4,51 @@ This document records the candidate assessment and the evidence required before 
 new base image or vulnerability disposition can be accepted. It is not a
 production certification or release approval.
 
-## Current OpenSSL disposition (25 November 2026)
+## Current OpenSSL release (8 December 2026)
 
-The production candidate uses exact Alpine `libssl3=3.5.9-r1` and
-`libcrypto3=3.5.9-r1`. OpenSSL upstream rates the seven reviewed 17/24 November advisories Low,
-while the distribution/scanner feed used by CI reports them High. OpenSSL fixes
-the 3.5 branch in 3.5.10; the evaluated Alpine v3.24 repository did not yet
-provide that package when checked on 25 November 2026.
+The production Dockerfile now installs the exact stable Alpine
+`v3.24/main/x86_64` pair `libcrypto3=3.5.10-r0` and `libssl3=3.5.10-r0`.
+The repository directory index currently lists both packages and the OpenSSL
+source package at the same 1 December 2026 build timestamp. The production
+build installs them through Alpine `apk` from the official v3.24 repository;
+the base image's trusted Alpine keys validate the signed repository index,
+and `apk` checks the downloaded package payloads against that signed index.
+A successful exact-head image build is the required cryptographic verification
+gate; a directory listing alone is not signature evidence.
 
-The repository therefore uses product-specific reachability evidence rather than
-a broad CVE allowlist. The exact reviewed scope is stored in
-`security/openssl-3.5.9-r1-dispositions.json`. A disposition is accepted only
-for the exact CVE, package name, package version and APK package type, and only
-while every required runtime invariant is true.
+OpenSSL's official 3.5 release notes state that 3.5.10, released 1 December
+2026, fixes these 13 CVEs:
 
-| CVE | Upstream affected path | Required runtime evidence |
-| --- | --- | --- |
-| CVE-2026-84785 | OpenSSL QUIC out-of-order stream fragment reassembly | `no_quic_stack` |
-| CVE-2026-107494 | OpenSSL QUIC connection-ID processing | `no_quic_stack` |
-| CVE-2026-121482 | CMS/PKCS#7 verification with CRL checking | `no_cms_pkcs7_api`, `no_crl_check_configuration` |
-| CVE-2026-84786 | DANE/TLSA client validation | `no_dane_api` |
-| CVE-2026-107493 | PEM_X509_INFO parsing into an existing caller-supplied stack | `no_direct_pem_stack_api`, `python_tls_ca_loader_only` |
-| CVE-2026-124709 | OpenSSL QUIC server rejected-stream handling | `no_quic_stack` |
-| CVE-2026-35190 | TLS 1.3 server key-share processing with the Suite B certificate flag | `no_suite_b_certificate_flag` |
+- CVE-2026-35190
+- CVE-2026-84785
+- CVE-2026-84786
+- CVE-2026-88822
+- CVE-2026-88823
+- CVE-2026-95691
+- CVE-2026-95692
+- CVE-2026-107493
+- CVE-2026-107494
+- CVE-2026-107496
+- CVE-2026-120666
+- CVE-2026-121482
+- CVE-2026-124709
 
-`scripts/openssl_reachability.py` runs inside the final candidate with no
-network and a read-only filesystem. It verifies the explicit HTTP/1.1 `h11`
-transport, absence of QUIC/DANE/CMS/PKCS#7/Suite-B/direct native application paths,
-the final runtime's system-OpenSSL consumers, exact Alpine OpenSSL packages,
-and the SQLite runtime/CLI invariants. Any package, protocol, source or native
-consumer drift fails closed and requires a new review. A vendor-fixed package
-should replace these dispositions as soon as it is available and passes the
-same runtime tests.
+The machine-readable scope is pinned in
+`security/openssl-3.5.10-r0-fixed.json`. The previous
+`security/openssl-3.5.9-r1-dispositions.json` remains as historical evidence
+only; its product-specific `not_affected` classifications are not carried
+forward to the fixed release. The release evaluator now records these CVEs as
+`fixed` only when both exact Alpine packages, the runtime OpenSSL library
+version, the scanner package identity and the OCI image identity agree.
+Scanner findings outside that exact CVE/package/version/type scope remain
+unresolved and fail the release gate.
 
-Reference: [OpenSSL 3.5 advisories](https://openssl-library.org/news/vulnerabilities-3.5/).
-
+The runtime probe independently records the system OpenSSL consumers,
+application-source markers, protocol configuration and exact package/library
+versions. These reachability observations are retained as supplemental
+evidence, not as a substitute for the upstream fixes. Both Grype and Trivy
+remain mandatory, and the generated release OpenVEX is validated against the
+pinned official OpenVEX v0.2.0 schema.
 ## Comparative evaluation
 
 The non-release **Base image evaluation** workflow collects isolated evidence
