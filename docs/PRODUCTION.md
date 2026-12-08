@@ -72,23 +72,31 @@ Reference baselines for review include [OWASP ASVS](https://owasp.org/www-projec
 
 ## Image vulnerability disposition
 
-The production candidate retains the digest-pinned Python/Alpine base and
-installs exact vendor-signed Alpine `libcrypto3=3.5.9-r1` and
-`libssl3=3.5.9-r1`. Four earlier OpenSSL findings are fixed by that revision.
-Seven current 17/24 November OpenSSL 3.5.9 advisories are tracked independently of scanner-feed timing. Their product-specific
-classification is governed by
-[SUPPLY_CHAIN.md](SUPPLY_CHAIN.md) and
-`security/openssl-3.5.9-r1-dispositions.json`, not by a generic CVE allowlist.
+The production candidate retains its digest-pinned Python/Alpine base and
+installs the exact Alpine v3.24/main/x86_64 package pair
+`libcrypto3=3.5.10-r0` and `libssl3=3.5.10-r0` from the stable repository.
+The installation is performed by Alpine `apk` against the configured trusted
+keys and signed repository index; a successful build therefore verifies the
+repository metadata and package checksums rather than trusting a copied APK
+or an unverified mirror URL.
 
-For those seven advisories, release requires runtime evidence from the final image
-showing that the exact vulnerable execution preconditions are absent. The
-evidence checks the pinned HTTP/1.1 transport, QUIC, DANE, CMS/PKCS#7, CRL, Suite B and
-direct PEM/native call paths, native consumers of system OpenSSL, exact package
-versions and related runtime invariants. Any package, source, protocol or native
-consumer drift invalidates the disposition and blocks packaging. Both Grype and
-Trivy findings are evaluated; scanner disagreement is retained as evidence and
-never acts as an exception. The resulting investigation and reviewed release
-OpenVEX documents must both pass the pinned official v0.2.0 JSON Schema with format assertions in the isolated validation container.
+OpenSSL 3.5.10 is the upstream security patch release dated 1 December 2026.
+The release notes enumerate 13 fixed CVEs, recorded in
+`security/openssl-3.5.10-r0-fixed.json`. The former seven-CVE
+`not_affected` dispositions for OpenSSL 3.5.9-r1 are historical only and are
+no longer used by the production release gate. The new OpenVEX statements use
+`fixed`, not `not_affected`, and bind the claims to the exact runtime package
+pair, application source digest and OCI manifest.
+
+The production workflow verifies the exact installed APK package versions and
+the runtime `ssl.OPENSSL_VERSION`, then evaluates both Grype and Trivy.
+Only the enumerated upstream-fixed CVEs on the exact `libcrypto3`/`libssl3`
+3.5.10-r0 APK package identity can be classified as fixed. Any package,
+version, type, CVE, image-identity or source-evidence drift remains unresolved
+and blocks the release. The separate runtime reachability probe is retained as
+additional evidence; it is not used to claim that the fixed CVEs were never
+applicable. The resulting release OpenVEX must pass the pinned official v0.2.0
+JSON Schema with format assertions in the isolated validation container.
 
 The production image also updates Alpine `zlib` and `krb5-libs` to vendor
 fixed packages. It temporarily uses the checksum-pinned, signed Alpine
@@ -102,9 +110,3 @@ at least 3.54.1 and the affected `sqlite3` command-line shell is absent. No
 application or restore path shells out to `sqlite3`. A finding on another
 package, version, package type or advisory is not inherited by this
 disposition.
-
-The raw scanner reports, immutable image identity receipt, reachability
-evidence, VEX documents, SPDX and CycloneDX SBOMs and checksums are retained in
-the candidate artifact. The main-only provenance step runs only after the full
-production image job succeeds. The workflow does not publish or deploy the
-image.
