@@ -1,5 +1,6 @@
 param(
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -251,15 +252,20 @@ if ($LASTEXITCODE -ne 0) {
     throw "GitHub CLI is not authenticated for github.com."
 }
 
-Write-Host "Applying canonical protection policy to $Repo/$Branch..."
-& gh api `
-    --method PUT `
-    -H "Accept: application/vnd.github+json" `
-    -H "X-GitHub-Api-Version: 2026-03-10" `
-    "repos/$Repo/branches/$Branch/protection" `
-    --input $PolicyPath 1>$null
-if ($LASTEXITCODE -ne 0) {
-    throw "GitHub rejected the branch-protection update."
+if (-not $VerifyOnly) {
+    Write-Host "Applying canonical protection policy to $Repo/$Branch..."
+    & gh api `
+        --method PUT `
+        -H "Accept: application/vnd.github+json" `
+        -H "X-GitHub-Api-Version: 2026-03-10" `
+        "repos/$Repo/branches/$Branch/protection" `
+        --input $PolicyPath 1>$null
+    if ($LASTEXITCODE -ne 0) {
+        throw "GitHub rejected the branch-protection update."
+    }
+}
+else {
+    Write-Host "Read-only verification of live protection policy for $Repo/$Branch..."
 }
 
 $ActualRaw = & gh api `
