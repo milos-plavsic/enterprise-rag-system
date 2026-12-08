@@ -76,6 +76,82 @@ def exact_apk(package: str, version: str) -> bool:
     return result.returncode == 0
 
 
+REACHABILITY_SCOPE_LIMITATION = (
+    "Supplemental observation only. CPython _ssl and _hashlib may consume system OpenSSL; "
+    "source-marker and ELF mapping checks are not exhaustive proofs that vulnerable "
+    "native-library paths are unreachable. The python_tls_ca_loader_only invariant "
+    "describes only the observed inventory and is not an exclusivity or non-reachability proof. "
+    "CVE disposition relies on the exact fixed package release."
+)
+
+
+def derive_reachability_invariants(
+    consumers: list[dict],
+    cryptography_maps: list[str],
+    markers: dict[str, list[str]],
+    quic_packages: list[str],
+    ssl_api: list[str],
+    command: list[str],
+    protocol_index: int,
+    sqlite_version: str,
+    sqlite_cli_absent: bool,
+) -> tuple[list[str], dict[str, bool]]:
+    """Derive bounded observations; never interpret them as exhaustive reachability proof."""
+    if not isinstance(consumers, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get("path"), str)
+        for row in consumers
+    ):
+        raise ValueError("incomplete or malformed system OpenSSL consumer observations")
+    if not isinstance(cryptography_maps, list) or any(not isinstance(row, str) for row in cryptography_maps):
+        raise ValueError("incomplete or malformed cryptography mapping observations")
+    if not isinstance(markers, dict) or set(markers) != set(SOURCE_MARKERS) or any(
+        not isinstance(rows, list) or any(not isinstance(row, str) for row in rows)
+        for rows in markers.values()
+    ):
+        raise ValueError("incomplete or malformed source-marker observations")
+    if not isinstance(quic_packages, list) or any(not isinstance(row, str) for row in quic_packages):
+        raise ValueError("incomplete or malformed QUIC package observations")
+    if not isinstance(ssl_api, list) or any(not isinstance(row, str) for row in ssl_api):
+        raise ValueError("incomplete or malformed Python SSL API observations")
+    if (
+        not isinstance(command, list) or not isinstance(protocol_index, int)
+        or protocol_index < 0 or protocol_index + 1 >= len(command)
+        or command[protocol_index] != "--http" or command[protocol_index + 1] != "h11"
+    ):
+        raise ValueError("incomplete or invalid HTTP protocol command evidence")
+    if not isinstance(sqlite_version, str) or not re.fullmatch(r"\\d+\\.\\d+\\.\\d+", sqlite_version):
+        raise ValueError("incomplete or invalid SQLite runtime version evidence")
+    if not isinstance(sqlite_cli_absent, bool):
+        raise ValueError("incomplete SQLite CLI observation")
+
+    unexpected = [
+        row["path"] for row in consumers
+        if not os.path.basename(row["path"]).startswith(ALLOWED_SYSTEM_OPENSSL_CONSUMERS)
+    ]
+    invariants = {
+        "no_quic_stack": (
+            not quic_packages and not markers["quic"] and not markers["native"]
+            and not any("quic" in name.casefold() for name in ssl_api)
+            and command[protocol_index + 1] == "h11"
+        ),
+        "no_dane_api": (
+            not markers["dane"] and not markers["native"]
+            and not any("dane" in name.casefold() for name in ssl_api)
+        ),
+        "no_cms_pkcs7_api": (
+            not markers["cms_pkcs7"] and not markers["native"]
+            and not any(term in name.casefold() for name in ssl_api for term in ("cms", "pkcs7"))
+        ),
+        "no_crl_check_configuration": not markers["crl"] and not markers["native"],
+        "no_direct_pem_stack_api": not markers["pem_stack"] and not markers["native"],
+        "no_suite_b_certificate_flag": not markers["suite_b"] and not markers["native"],
+        "python_tls_ca_loader_only": not unexpected and not cryptography_maps and not markers["native"],
+        "sqlite_cli_absent": sqlite_cli_absent,
+        "sqlite_runtime_patched": tuple(map(int, sqlite_version.split("."))) >= (3, 54, 1),
+    }
+    return unexpected, invariants
+
+
 def main() -> None:
     if len(sys.argv) != 3:
         raise SystemExit("usage: openssl_reachability.py IMAGE_INSPECT_JSON OUTPUT_JSON")
@@ -104,11 +180,6 @@ def main() -> None:
     ssl_api = sorted(name for name in dir(ssl) if any(term in name.casefold() for term in ("quic", "dane", "cms", "pkcs7")))
 
     consumers = elf_consumers()
-    unexpected = [
-        row["path"] for row in consumers
-        if not os.path.basename(row["path"]).startswith(ALLOWED_SYSTEM_OPENSSL_CONSUMERS)
-    ]
-
     # Inspect cryptography in a fresh interpreter. Alpine/musl ldd can return
     # 127 for extension modules even when they load correctly; /proc/self/maps
     # gives direct evidence of which system OpenSSL DSOs the binding actually maps.
@@ -136,31 +207,17 @@ def main() -> None:
     if not all(exact_apk(name, version) for name, version in busybox_packages.items()):
         raise RuntimeError("runtime BusyBox package family is not at the fixed v3.24 revision")
 
-    invariants = {
-        "no_quic_stack": (
-            not quic_packages and not markers["quic"] and not markers["native"]
-            and not any("quic" in name.casefold() for name in ssl_api)
-            and command[protocol_index + 1] == "h11"
-        ),
-        "no_dane_api": (
-            not markers["dane"] and not markers["native"]
-            and not any("dane" in name.casefold() for name in ssl_api)
-        ),
-        "no_cms_pkcs7_api": (
-            not markers["cms_pkcs7"] and not markers["native"]
-            and not any(term in name.casefold() for name in ssl_api for term in ("cms", "pkcs7"))
-        ),
-        "no_crl_check_configuration": not markers["crl"] and not markers["native"],
-        "no_direct_pem_stack_api": not markers["pem_stack"] and not markers["native"],
-        "no_suite_b_certificate_flag": not markers["suite_b"] and not markers["native"],
-        "python_tls_ca_loader_only": (
-            not unexpected
-            and not cryptography_maps
-            and not markers["native"]
-        ),
-        "sqlite_cli_absent": shutil.which("sqlite3") is None,
-        "sqlite_runtime_patched": tuple(map(int, sqlite_version.split("."))) >= (3, 54, 1),
-    }
+    unexpected, invariants = derive_reachability_invariants(
+        consumers=consumers,
+        cryptography_maps=cryptography_maps,
+        markers=markers,
+        quic_packages=quic_packages,
+        ssl_api=ssl_api,
+        command=command,
+        protocol_index=protocol_index,
+        sqlite_version=sqlite_version,
+        sqlite_cli_absent=shutil.which("sqlite3") is None,
+    )
     failed = sorted(name for name, value in invariants.items() if not value)
 
     evidence = {
@@ -179,11 +236,7 @@ def main() -> None:
         "system_openssl_consumers": consumers,
         "unexpected_system_openssl_consumers": unexpected,
         "cryptography_native_binding": cryptography_probe,
-        "reachability_scope_limitation": (
-            "Supplemental observation only. CPython _ssl and _hashlib may consume system OpenSSL; "
-            "source-marker and ELF mapping checks are not exhaustive proofs that vulnerable "
-            "native-library paths are unreachable. CVE disposition relies on the exact fixed package release."
-        ),
+        "reachability_scope_limitation": REACHABILITY_SCOPE_LIMITATION,
         "invariants": invariants,
     }
     rendered = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
