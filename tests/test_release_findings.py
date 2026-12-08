@@ -62,7 +62,9 @@ def policy():
         "alpine_repository": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/",
         "fixed_cves": list(FIXED_CVES),
         "additional_fixed_components": [{
-            "packages": ["busybox", "busybox-binsh", "ssl_client"],
+            "source_package": "busybox",
+            "source_purl": "pkg:apk/alpine/busybox?arch=source",
+            "binary_packages": ["busybox", "busybox-binsh", "ssl_client"],
             "version": "1.37.0-r32", "type": "apk", "branch": "v3.24",
             "repository": "main", "architecture": "x86_64",
             "fixed_cves": ["CVE-2026-140044"],
@@ -258,3 +260,39 @@ def test_canonical_manifest_remains_distinct_from_scanner_reconstruction():
     assert decisions["scanner_manifest_digest"] == SCANNER_MANIFEST
     vex = release_vex(policy(), evidence(), identity(), GENERATOR, GENERATOR)
     assert vex["statements"][0]["products"][0]["hashes"]["sha-256"] == MANIFEST[7:]
+
+
+
+@pytest.mark.parametrize("package", ["busybox", "busybox-binsh", "ssl_client"])
+def test_busybox_source_advisory_maps_only_documented_binary_packages(package):
+    result = evaluate(
+        grype(gmatch("CVE-2026-140044", package, "1.37.0-r32")),
+        trivy(), evidence(), policy(), identity(),
+    )
+    assert len(result["resolved"]) == 1
+    assert result["resolved"][0]["package"] == package
+    assert not result["unresolved"]
+
+
+@pytest.mark.parametrize("package", ["busybox-extras-openrc", "busybox-httpd", "unrelated"])
+def test_busybox_advisory_rejects_unmapped_binary_package(package):
+    result = evaluate(
+        grype(gmatch("CVE-2026-140044", package, "1.37.0-r32")),
+        trivy(), evidence(), policy(), identity(),
+    )
+    assert not result["resolved"]
+    assert result["unresolved"][0]["package"] == package
+
+
+def test_busybox_vex_declares_source_package_and_only_verified_binary_outputs():
+    current_policy = policy()
+    digest = "sha256:" + hashlib.sha256(json.dumps(current_policy, sort_keys=True).encode()).hexdigest()
+    vex = release_vex(current_policy, evidence(), identity(), digest, GENERATOR)
+    statement = next(row for row in vex["statements"] if row["vulnerability"]["name"] == "CVE-2026-140044")
+    product = statement["products"][0]
+    assert {row["@id"] for row in product["subcomponents"]} == {
+        "pkg:apk/alpine/busybox@1.37.0-r32?arch=x86_64",
+        "pkg:apk/alpine/busybox-binsh@1.37.0-r32?arch=x86_64",
+        "pkg:apk/alpine/ssl_client@1.37.0-r32?arch=x86_64",
+    }
+    assert "busybox source package" in statement["impact_statement"].lower()
