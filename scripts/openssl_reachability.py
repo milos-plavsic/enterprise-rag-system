@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import re
 import os
 import shutil
 import ssl
@@ -119,7 +120,7 @@ def derive_reachability_invariants(
         or command[protocol_index] != "--http" or command[protocol_index + 1] != "h11"
     ):
         raise ValueError("incomplete or invalid HTTP protocol command evidence")
-    if not isinstance(sqlite_version, str) or not re.fullmatch(r"\\d+\\.\\d+\\.\\d+", sqlite_version):
+    if not isinstance(sqlite_version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", sqlite_version):
         raise ValueError("incomplete or invalid SQLite runtime version evidence")
     if not isinstance(sqlite_cli_absent, bool):
         raise ValueError("incomplete SQLite CLI observation")
@@ -132,7 +133,6 @@ def derive_reachability_invariants(
         "no_quic_stack": (
             not quic_packages and not markers["quic"] and not markers["native"]
             and not any("quic" in name.casefold() for name in ssl_api)
-            and command[protocol_index + 1] == "h11"
         ),
         "no_dane_api": (
             not markers["dane"] and not markers["native"]
