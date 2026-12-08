@@ -9,7 +9,7 @@ RUN test "$(apk --print-arch)" = x86_64 \
     && apk add --no-cache /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk \
     && rm /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk
 # Pin the fixed BusyBox package family from the same signed stable repository.
-RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \\
+RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
     'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32' \
     && apk info -e 'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32'
 # Install exact vendor-signed stable OpenSSL package revisions together.
