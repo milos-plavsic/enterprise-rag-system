@@ -8,6 +8,10 @@ ADD --checksum=sha256:5dfd76936e795efd988d6bad4949b8d20c410d6dc9dd256da884111f66
 RUN test "$(apk --print-arch)" = x86_64 \
     && apk add --no-cache /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk \
     && rm /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk
+# Pin the fixed BusyBox package family from the same signed stable repository.
+RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \\
+    'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32' \\
+    && apk info -e 'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32'
 # Install exact vendor-signed stable OpenSSL package revisions together.
 # OpenSSL 3.5.10 is the upstream security patch release for the 13 CVEs enumerated in the reviewed release record. The dual-scanner gate remains mandatory.
 RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
