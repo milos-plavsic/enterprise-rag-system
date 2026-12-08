@@ -46,8 +46,11 @@ The additional Alpine BusyBox advisory `CVE-2026-140044` is separately scoped
 to the exact `1.37.0-r32` BusyBox package family and its runtime package evidence.
 The production candidate initially failed because its base image retained
 `1.37.0-r31`; the Dockerfile now upgrades the installed package family from
-the signed stable v3.24 repository. Scanner findings outside the exact
-CVE/package/version/type scopes remain unresolved and fail the release gate.
+the signed stable v3.24 repository. Alpine's v3.24 x86_64 package index also publishes the fixed BusyBox family
+at `1.37.0-r32`. The scanner-reported `CVE-2026-140044` finding is scoped to
+that exact package family and runtime package evidence. Scanner findings
+outside the exact CVE/package/version/type scopes remain unresolved and fail
+the release gate.
 
 The runtime probe independently records the system OpenSSL consumers,
 application-source markers, protocol configuration and exact package/library
