@@ -15,6 +15,8 @@ BLOCKING = {"high", "critical", "unknown"}
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 EXPECTED_BUSYBOX_PACKAGES = ("busybox", "busybox-binsh", "ssl_client")
+EXPECTED_BUSYBOX_SOURCE_PACKAGE = "busybox"
+EXPECTED_BUSYBOX_SOURCE_PURL = "pkg:apk/alpine/busybox?arch=source"
 EXPECTED_BUSYBOX_CVE = "CVE-2026-140044"
 EXPECTED_OPENSSL_CVES = frozenset({
     "CVE-2026-35190", "CVE-2026-84785", "CVE-2026-84786",
@@ -59,7 +61,9 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
             raise ValueError("invalid fixed CVE identifier")
     busybox_scope = policy.get("additional_fixed_components")
     expected_busybox = [{
-        "packages": list(EXPECTED_BUSYBOX_PACKAGES),
+        "source_package": EXPECTED_BUSYBOX_SOURCE_PACKAGE,
+        "source_purl": EXPECTED_BUSYBOX_SOURCE_PURL,
+        "binary_packages": list(EXPECTED_BUSYBOX_PACKAGES),
         "version": "1.37.0-r32",
         "type": "apk",
         "branch": "v3.24",
@@ -67,6 +71,10 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
         "architecture": "x86_64",
         "fixed_cves": [EXPECTED_BUSYBOX_CVE],
         "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
+        "package_mapping_evidence": [
+            "https://osv.dev/vulnerability/ALPINE-CVE-2026-140044",
+            "https://www.tenable.com/plugins/container-security/486245",
+        ],
     }]
     if busybox_scope != expected_busybox:
         raise ValueError("BusyBox fixed scope differs from the reviewed Alpine v3.24 release")
@@ -164,7 +172,7 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
         busybox = policy["additional_fixed_components"][0]
         exact_busybox = (
             row["id"] in busybox["fixed_cves"]
-            and row["package"] in busybox["packages"]
+            and row["package"] in busybox["binary_packages"]
             and row["version"] == busybox["version"]
             and row["type"] == busybox["type"]
         )
@@ -211,7 +219,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
         for cve in sorted(policy["fixed_cves"])
         for packages in [policy["component"]["packages"]]
     ] + [
-        (cve, busybox_scope["packages"], busybox_scope["version"])
+        (cve, busybox_scope["binary_packages"], busybox_scope["version"])
         for cve in sorted(busybox_scope["fixed_cves"])
     ]
     stable = "|".join([
