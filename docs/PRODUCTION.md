@@ -32,6 +32,19 @@ Catalog schema 3 retains existing grants but extends each legacy token cutoff by
 2. Point `RAG_DATA_PATH` at the new volume and `RAG_IMAGE` at the verified previous digest. With that image's operator CLI, clear snapshot grants and reconcile all changes to managed and individually published documents against the current authoritative source. If the old schema or tooling cannot represent the required current policies, do not serve the old snapshot. Roll forward instead.
 3. Start the previous image against only the new volume, still behind closed ingress. Check readiness and known-denied access, regrant only current subjects, then validate positive access with fresh tokens. Keep the original migrated volume available for a forward recovery. Rehearse this with the actual previous image before adopting it as a rollback plan.
 
+## Image vulnerability disposition
+
+The production candidate pins OpenSSL 3.5.10 (`libcrypto3` and `libssl3` at
+`3.5.10-r0`) and the Alpine v3.24 BusyBox package family (`busybox`,
+`busybox-binsh` and `ssl_client` at `1.37.0-r32`). The release gate evaluates
+both Grype and Trivy findings against exact package names, versions and APK
+type, with runtime package evidence. It does not waive unrelated high,
+critical or unknown findings. OpenSSL fixed-CVE scope is listed in
+`security/openssl-3.5.10-r0-fixed.json`; the additional Alpine BusyBox
+`CVE-2026-140044` scope is recorded alongside it. A successful build and
+release-policy evaluation are required before the candidate can be considered
+for review; this is not a deployment approval.
+
 ## Recovery and monitoring
 
 - `/health` is liveness. `/ready` checks the SQLite schema and write availability, a usable IdP key set and the parser socket. Alert on sustained readiness failures, ingress request latency and error rate, 429/503 responses, disk capacity, backup age, recovery drill failures and IdP/key-rotation errors. Route `rag_audit` structured events to a protected central sink. They contain status, latency, generated request ID, pseudonymous actor and returned source IDs. They omit token, query and document text. Ingress logs need separate redaction and retention configuration.
