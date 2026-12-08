@@ -7,7 +7,9 @@ production certification or release approval.
 ## Current OpenSSL release (8 December 2026)
 
 The production Dockerfile now installs the exact stable Alpine
-`v3.24/main/x86_64` pair `libcrypto3=3.5.10-r0` and `libssl3=3.5.10-r0`.
+`v3.24/main/x86_64` OpenSSL pair `libcrypto3=3.5.10-r0` and
+`libssl3=3.5.10-r0`, plus the fixed BusyBox runtime package family
+`busybox`, `busybox-binsh` and `ssl_client` at `1.37.0-r32`.
 The repository directory index currently lists both packages and the OpenSSL
 source package at the same 1 December 2026 build timestamp. The production
 build installs them through Alpine `apk` from the official v3.24 repository;
@@ -40,12 +42,16 @@ only; its product-specific `not_affected` classifications are not carried
 forward to the fixed release. The release evaluator now records these CVEs as
 `fixed` only when both exact Alpine packages, the runtime OpenSSL library
 version, the scanner package identity and the OCI image identity agree.
-Scanner findings outside that exact CVE/package/version/type scope remain
-unresolved and fail the release gate.
+The additional Alpine BusyBox advisory `CVE-2026-140044` is separately scoped
+to the exact `1.37.0-r32` BusyBox package family and its runtime package evidence.
+The production candidate initially failed because its base image retained
+`1.37.0-r31`; the Dockerfile now upgrades the installed package family from
+the signed stable v3.24 repository. Scanner findings outside the exact
+CVE/package/version/type scopes remain unresolved and fail the release gate.
 
 The runtime probe independently records the system OpenSSL consumers,
 application-source markers, protocol configuration and exact package/library
-versions. These reachability observations are retained as supplemental
+versions, including the exact BusyBox package family revision. These reachability observations are retained as supplemental
 evidence, not as a substitute for the upstream fixes. Both Grype and Trivy
 remain mandatory, and the generated release OpenVEX is validated against the
 pinned official OpenVEX v0.2.0 schema.
