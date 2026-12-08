@@ -23,6 +23,36 @@ function Get-OptionalPropertyValue {
     return $Property.Value
 }
 
+function Get-RequiredPropertyValue {
+    param(
+        [Parameter(Mandatory = $true)] [object]$Object,
+        [Parameter(Mandatory = $true)] [string]$Name,
+        [Parameter(Mandatory = $true)] [string]$Context
+    )
+    if ($null -eq $Object) {
+        throw "Verification unverified: $Context object is missing."
+    }
+    $Property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $Property -or $null -eq $Property.Value) {
+        throw "Verification unverified: $Context.$Name is missing or null."
+    }
+    return $Property.Value
+}
+
+function Get-RequiredBooleanControl {
+    param(
+        [Parameter(Mandatory = $true)] [object]$Object,
+        [Parameter(Mandatory = $true)] [string]$Name,
+        [Parameter(Mandatory = $true)] [string]$Context
+    )
+    $Control = Get-RequiredPropertyValue $Object $Name $Context
+    $Enabled = Get-RequiredPropertyValue $Control "enabled" "$Context.$Name"
+    if ($Enabled -isnot [bool]) {
+        throw "Verification unverified: $Context.$Name.enabled is not a Boolean."
+    }
+    return $Enabled
+}
+
 function Assert-PolicyRequestShape {
     param(
         [Parameter(Mandatory = $true)] [object]$Policy
@@ -79,26 +109,32 @@ function Assert-BranchProtectionMatchesPolicy {
         throw "Verification failed: main is not reported as protected."
     }
 
-    if ([bool]$Actual.required_status_checks.strict -ne [bool]$Expected.required_status_checks.strict) {
-        throw "Verification failed: strict/up-to-date status-check policy differs."
+    $ActualStatusChecks = Get-RequiredPropertyValue $Actual "required_status_checks" "branch protection"
+    $ActualStrict = Get-RequiredPropertyValue $ActualStatusChecks "strict" "required_status_checks"
+    if ($ActualStrict -isnot [bool] -or $ActualStrict -ne [bool]$Expected.required_status_checks.strict) {
+        throw "Verification failed or unverified: strict/up-to-date status-check policy differs or is not Boolean."
     }
-    if ([bool]$Actual.enforce_admins.enabled -ne [bool]$Expected.enforce_admins) {
+    $ActualAdmins = Get-RequiredBooleanControl $Actual "enforce_admins" "branch protection"
+    if ($ActualAdmins -ne [bool]$Expected.enforce_admins) {
         throw "Verification failed: admin enforcement differs."
     }
 
     $ExpectedReviews = $Expected.required_pull_request_reviews
-    $ActualReviews = $Actual.required_pull_request_reviews
-    if ([bool]$ActualReviews.dismiss_stale_reviews -ne [bool]$ExpectedReviews.dismiss_stale_reviews) {
-        throw "Verification failed: stale-review dismissal differs."
-    }
-    if ([bool]$ActualReviews.require_code_owner_reviews -ne [bool]$ExpectedReviews.require_code_owner_reviews) {
-        throw "Verification failed: code-owner review policy differs."
-    }
-    if ([int]$ActualReviews.required_approving_review_count -ne [int]$ExpectedReviews.required_approving_review_count) {
-        throw "Verification failed: required approving-review count differs."
-    }
-    if ([bool]$ActualReviews.require_last_push_approval -ne [bool]$ExpectedReviews.require_last_push_approval) {
-        throw "Verification failed: latest-push approval policy differs."
+    $ActualReviews = Get-RequiredPropertyValue $Actual "required_pull_request_reviews" "branch protection"
+    foreach ($ReviewField in @("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count", "require_last_push_approval")) {
+        $ActualReviewValue = Get-RequiredPropertyValue $ActualReviews $ReviewField "required_pull_request_reviews"
+        if ($null -eq $ActualReviewValue) {
+            throw "Verification unverified: required_pull_request_reviews.$ReviewField is null."
+        }
+        if ($ReviewField -in @("dismiss_stale_reviews", "require_code_owner_reviews", "require_last_push_approval") -and $ActualReviewValue -isnot [bool]) {
+            throw "Verification unverified: required_pull_request_reviews.$ReviewField is not Boolean."
+        }
+        if ($ReviewField -eq "required_approving_review_count" -and $ActualReviewValue -isnot [int]) {
+            throw "Verification unverified: required_pull_request_reviews.$ReviewField is not an integer."
+        }
+        if ($ActualReviewValue -ne $ExpectedReviews.$ReviewField) {
+            throw "Verification failed: required_pull_request_reviews.$ReviewField differs from canonical policy."
+        }
     }
 
     Assert-NoActors "dismissal restrictions" (Get-OptionalPropertyValue $ActualReviews "dismissal_restrictions")
@@ -127,11 +163,8 @@ function Assert-BranchProtectionMatchesPolicy {
         $ExpectedName = $Control[0]
         $ActualName = $Control[1]
         $ExpectedValue = [bool](Get-OptionalPropertyValue $Expected $ExpectedName)
-        $ActualControl = Get-OptionalPropertyValue $Actual $ActualName
-        if ($null -eq $ActualControl) {
-            throw "Verification failed: GitHub response omitted $ActualName."
-        }
-        if ([bool]$ActualControl.enabled -ne $ExpectedValue) {
+        $ActualValue = Get-RequiredBooleanControl $Actual $ActualName "branch protection"
+        if ($ActualValue -ne $ExpectedValue) {
             throw "Verification failed: $ExpectedName differs from canonical policy."
         }
     }
@@ -221,6 +254,47 @@ if ($SelfTest) {
         if (-not $Rejected) {
             throw "Self-test failed: verifier accepted mutated field '$($Case.Name)'."
         }
+    }
+
+    foreach ($MissingReviewField in @("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count", "require_last_push_approval")) {
+        $Candidate = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        $Candidate.required_pull_request_reviews.PSObject.Properties.Remove($MissingReviewField)
+        $Rejected = $false
+        try {
+            Assert-BranchProtectionMatchesPolicy $Expected $Candidate $BranchFixture
+        }
+        catch {
+            $Rejected = $true
+        }
+        if (-not $Rejected) {
+            throw "Self-test failed: verifier accepted missing required review field '$MissingReviewField'."
+        }
+    }
+
+    $MissingReviewObject = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $MissingReviewObject.PSObject.Properties.Remove("required_pull_request_reviews")
+    $Rejected = $false
+    try {
+        Assert-BranchProtectionMatchesPolicy $Expected $MissingReviewObject $BranchFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: verifier accepted missing required_pull_request_reviews object."
+    }
+
+    $MissingAdminControl = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $MissingAdminControl.PSObject.Properties.Remove("enforce_admins")
+    $Rejected = $false
+    try {
+        Assert-BranchProtectionMatchesPolicy $Expected $MissingAdminControl $BranchFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: verifier accepted missing enforce_admins."
     }
 
     $OmittedNullFixture = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
