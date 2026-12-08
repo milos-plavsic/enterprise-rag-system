@@ -46,11 +46,15 @@ The additional Alpine BusyBox advisory `CVE-2026-140044` is separately scoped
 to the exact `1.37.0-r32` BusyBox package family and its runtime package evidence.
 The production candidate initially failed because its base image retained
 `1.37.0-r31`; the Dockerfile now upgrades the installed package family from
-the signed stable v3.24 repository. Alpine's v3.24 x86_64 package index also publishes the fixed BusyBox family
-at `1.37.0-r32`. The scanner-reported `CVE-2026-140044` finding is scoped to
-that exact package family and runtime package evidence. Scanner findings
-outside the exact CVE/package/version/type scopes remain unresolved and fail
-the release gate.
+the signed stable v3.24 repository. Alpine's v3.24 x86_64 package index also
+publishes the fixed BusyBox family at `1.37.0-r32`. The current release
+disposition is a proactive fixed-source-package statement scoped to that
+exact package family and runtime package evidence. It must not be read as
+evidence that a scanner reported `CVE-2026-140044` against this exact
+candidate. The raw exact-head Grype and Trivy reports establish whether a
+current candidate contains a match; the documentation does not claim one.
+Scanner findings outside the exact CVE/package/version/type scopes remain
+unresolved and fail the release gate.
 
 The runtime probe independently records the system OpenSSL consumers,
 application-source markers, protocol configuration and exact package/library
@@ -102,8 +106,15 @@ expected tag, hashes the config bytes, rejects duplicate or unsafe tar members,
 and validates the single-manifest OCI `index.json`. The validator hashes the
 actual OCI manifest blob, checks its config descriptor, and verifies the
 compressed SHA-256 of every layer and its decompressed `rootfs.diff_ids`
-SHA-256. Buildx's manifest digest must match the archive's canonical OCI
-manifest whenever the exporter supplies that field.
+SHA-256. Buildx config and manifest digests are cross-checked whenever the
+exporter supplies them. The identity receipt records
+`buildx_metadata_status` as `verified`, `partial` or `unavailable`, and
+lists any missing digest fields in `buildx_metadata_missing_fields`. A
+`partial` or `unavailable` receipt means Buildx metadata corroboration is
+incomplete; it does not invalidate the independently verified archive,
+canonical OCI manifest, Grype config and embedded-manifest identity chain.
+Do not claim that Buildx metadata itself was fully cross-checked unless the
+receipt says `verified`.
 
 Grype may reconstruct an image manifest with different bytes or layer digest
 semantics. Its embedded manifest is independently hashed and recorded as
@@ -132,6 +143,14 @@ The existing SQLite disposition remains exact: only
 `CVE-2026-119586` on Alpine `sqlite-libs` 3.54.1-r0 can be classified
 `not_affected`, and only while the final runtime proves SQLite >= 3.54.1 and
 the affected `sqlite3` CLI is absent.
+
+The reviewed release VEX intentionally contains fixed-package statements
+only. It does not serialize the SQLite `not_affected` disposition. The
+manifest-bound `rag-release-decisions.json` artifact is authoritative for
+all evaluated scanner dispositions, including SQLite `not_affected` and
+unresolved findings. Consumers must use the decisions artifact together with
+the release VEX; absence of a SQLite statement in the VEX is not a separate
+claim about that component.
 
 Daily scheduled production assurance and manual dispatch are configured on the
 default branch. The release bundle contains the raw scans, identity receipt,
