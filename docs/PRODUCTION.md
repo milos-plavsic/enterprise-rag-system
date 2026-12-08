@@ -34,16 +34,22 @@ Catalog schema 3 retains existing grants but extends each legacy token cutoff by
 
 ## Image vulnerability disposition
 
-The production candidate pins OpenSSL 3.5.10 (`libcrypto3` and `libssl3` at
-`3.5.10-r0`) and the Alpine v3.24 BusyBox package family (`busybox`,
-`busybox-binsh` and `ssl_client` at `1.37.0-r32`). The release gate evaluates
-both Grype and Trivy findings against exact package names, versions and APK
-type, with runtime package evidence. It does not waive unrelated high,
-critical or unknown findings. OpenSSL fixed-CVE scope is listed in
-`security/openssl-3.5.10-r0-fixed.json`; the additional Alpine BusyBox
-`CVE-2026-140044` scope is recorded alongside it. A successful build and
-release-policy evaluation are required before the candidate can be considered
-for review; this is not a deployment approval.
+The production candidate pins OpenSSL 3.5.10 (`libcrypto3` and `libssl3`
+at `3.5.10-r0`) and Alpine v3.24 BusyBox source package `busybox` at
+`1.37.0-r32`. Alpine's advisory identifies the source package as
+`pkg:apk/alpine/busybox?arch=source`. The installed binary outputs covered
+by the package-family update are `busybox`, `busybox-binsh` and
+`ssl_client`; the source-to-binary mapping is recorded with OSV and Tenable
+corroborating references in `security/openssl-3.5.10-r0-fixed.json`.
+The evaluator accepts only those exact binary package names, APK type and
+fixed version. This is a package-release disposition, not a claim that
+BusyBox httpd is installed, enabled or reachable in this application.
+
+The release gate evaluates both Grype and Trivy findings against exact
+package names, versions and APK type, with runtime package evidence. It does
+not waive unrelated high, critical or unknown findings. A successful build
+and release-policy evaluation are required before review; this is not a
+deployment approval.
 
 ## Recovery and monitoring
 
@@ -82,44 +88,3 @@ The command refuses a healthy active catalog, verifies the recovery record again
 
 Reference baselines for review include [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/), [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1) and [SLSA provenance](https://slsa.dev/spec/v1.2/provenance). These are reference points, not claims of certification or conformance.
 
-
-## Image vulnerability disposition
-
-The production candidate retains its digest-pinned Python/Alpine base and
-installs the exact Alpine v3.24/main/x86_64 package pair
-`libcrypto3=3.5.10-r0` and `libssl3=3.5.10-r0` from the stable repository.
-The installation is performed by Alpine `apk` against the configured trusted
-keys and signed repository index; a successful build therefore verifies the
-repository metadata and package checksums rather than trusting a copied APK
-or an unverified mirror URL.
-
-OpenSSL 3.5.10 is the upstream security patch release dated 1 December 2026.
-The release notes enumerate 13 fixed CVEs, recorded in
-`security/openssl-3.5.10-r0-fixed.json`. The former seven-CVE
-`not_affected` dispositions for OpenSSL 3.5.9-r1 are historical only and are
-no longer used by the production release gate. The new OpenVEX statements use
-`fixed`, not `not_affected`, and bind the claims to the exact runtime package
-pair, application source digest and OCI manifest.
-
-The production workflow verifies the exact installed APK package versions and
-the runtime `ssl.OPENSSL_VERSION`, then evaluates both Grype and Trivy.
-Only the enumerated upstream-fixed CVEs on the exact `libcrypto3`/`libssl3`
-3.5.10-r0 APK package identity can be classified as fixed. Any package,
-version, type, CVE, image-identity or source-evidence drift remains unresolved
-and blocks the release. The separate runtime reachability probe is retained as
-additional evidence; it is not used to claim that the fixed CVEs were never
-applicable. The resulting release OpenVEX must pass the pinned official v0.2.0
-JSON Schema with format assertions in the isolated validation container.
-
-The production image also updates Alpine `zlib` and `krb5-libs` to vendor
-fixed packages. It temporarily uses the checksum-pinned, signed Alpine
-`sqlite-libs` 3.54.1-r0 package from the Alpine edge package repository
-because the evaluated 3.24 base still ships an older SQLite library. No edge
-repository is enabled in the runtime image.
-
-The exact SQLite disposition applies only to `CVE-2026-119586` on Alpine
-`sqlite-libs` 3.54.1-r0 and only while CI proves that the runtime library is
-at least 3.54.1 and the affected `sqlite3` command-line shell is absent. No
-application or restore path shells out to `sqlite3`. A finding on another
-package, version, package type or advisory is not inherited by this
-disposition.
