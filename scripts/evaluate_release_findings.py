@@ -248,7 +248,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
                 "Fixed in the Alpine v3.24/main/x86_64 BusyBox package family " + busybox_scope["version"] + "."
             ),
             "status_notes": (
-                "Fixed-release evidence is bound to the exact runtime package pair, "
+                "Fixed-release evidence is bound to the exact runtime package scope, "
                 "the verified OCI manifest, and the application source digest. "
                 f"Policy sha256:{policy_sha256.split(':', 1)[1]}; source {evidence['source_tree_sha256']}."
             ),
