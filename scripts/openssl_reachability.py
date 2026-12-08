@@ -129,8 +129,8 @@ def main() -> None:
 
     sqlite_version = __import__("sqlite3").sqlite_version
     openssl_version = ssl.OPENSSL_VERSION
-    package_ok = exact_apk("libcrypto3", "3.5.9-r1") and exact_apk("libssl3", "3.5.9-r1")
-    if not package_ok or not openssl_version.startswith("OpenSSL 3.5.9 "):
+    package_ok = exact_apk("libcrypto3", "3.5.10-r0") and exact_apk("libssl3", "3.5.10-r0")
+    if not package_ok or not openssl_version.startswith("OpenSSL 3.5.10 "):
         raise RuntimeError("runtime OpenSSL package/version drift")
 
     invariants = {
@@ -168,7 +168,7 @@ def main() -> None:
         "sqlite": sqlite_version,
         "image_user": config.get("User"),
         "image_command": command,
-        "packages": {"libcrypto3": "3.5.9-r1", "libssl3": "3.5.9-r1"},
+        "packages": {"libcrypto3": "3.5.10-r0", "libssl3": "3.5.10-r0"},
         "python_ssl_api_markers": ssl_api,
         "quic_packages": quic_packages,
         "source_markers": markers,
