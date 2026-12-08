@@ -127,7 +127,7 @@ function Get-ValidatedStatusCheckKeys {
         }
         $Keys += $Key
     }
-    return ,$Keys
+    return $Keys
 }
 
 function Assert-NoActors {
