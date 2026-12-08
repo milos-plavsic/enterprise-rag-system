@@ -32,14 +32,26 @@
   ],
   "additional_fixed_components": [
     {
-      "packages": ["busybox", "busybox-binsh", "ssl_client"],
+      "source_package": "busybox",
+      "source_purl": "pkg:apk/alpine/busybox?arch=source",
+      "binary_packages": [
+        "busybox",
+        "busybox-binsh",
+        "ssl_client"
+      ],
       "version": "1.37.0-r32",
       "type": "apk",
       "branch": "v3.24",
       "repository": "main",
       "architecture": "x86_64",
-      "fixed_cves": ["CVE-2026-140044"],
-      "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044"
+      "fixed_cves": [
+        "CVE-2026-140044"
+      ],
+      "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
+      "package_mapping_evidence": [
+        "https://osv.dev/vulnerability/ALPINE-CVE-2026-140044",
+        "https://www.tenable.com/plugins/container-security/486245"
+      ]
     }
   ],
   "issued_at": "2026-12-08T00:00:00Z",
