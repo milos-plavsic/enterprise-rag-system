@@ -69,6 +69,10 @@ def policy():
             "repository": "main", "architecture": "x86_64",
             "fixed_cves": ["CVE-2026-140044"],
             "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
+            "package_mapping_evidence": [
+                "https://osv.dev/vulnerability/ALPINE-CVE-2026-140044",
+                "https://www.tenable.com/plugins/container-security/486245",
+            ],
         }],
     }
 
