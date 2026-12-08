@@ -129,7 +129,7 @@ function Assert-BranchProtectionMatchesPolicy {
         if ($ReviewField -in @("dismiss_stale_reviews", "require_code_owner_reviews", "require_last_push_approval") -and $ActualReviewValue -isnot [bool]) {
             throw "Verification unverified: required_pull_request_reviews.$ReviewField is not Boolean."
         }
-        if ($ReviewField -eq "required_approving_review_count" -and $ActualReviewValue -isnot [int]) {
+        if ($ReviewField -eq "required_approving_review_count" -and ($ActualReviewValue -isnot [int] -and $ActualReviewValue -isnot [long])) {
             throw "Verification unverified: required_pull_request_reviews.$ReviewField is not an integer."
         }
         if ($ActualReviewValue -ne $ExpectedReviews.$ReviewField) {
