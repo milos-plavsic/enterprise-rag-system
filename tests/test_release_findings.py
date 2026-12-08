@@ -37,6 +37,7 @@ def evidence():
         "source_tree_sha256": "sha256:" + "c" * 64,
         "openssl": "OpenSSL 3.5.10 1 Dec 2026",
         "packages": {"libcrypto3": "3.5.10-r0", "libssl3": "3.5.10-r0"},
+        "additional_packages": {"busybox": "1.37.0-r32", "busybox-binsh": "1.37.0-r32", "ssl_client": "1.37.0-r32"},
         "invariants": {"sqlite_cli_absent": True, "sqlite_runtime_patched": True},
     }
 
@@ -60,6 +61,13 @@ def policy():
         "reviewed_against": "https://www.openssl-library.org/news/openssl-3.5-notes/",
         "alpine_repository": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/",
         "fixed_cves": list(FIXED_CVES),
+        "additional_fixed_components": [{
+            "packages": ["busybox", "busybox-binsh", "ssl_client"],
+            "version": "1.37.0-r32", "type": "apk", "branch": "v3.24",
+            "repository": "main", "architecture": "x86_64",
+            "fixed_cves": ["CVE-2026-140044"],
+            "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
+        }],
     }
 
 
@@ -156,6 +164,28 @@ def test_fixed_cve_set_must_match_complete_upstream_scope(mutation):
         evaluate(grype(gmatch()), trivy(tmatch()), evidence(), scoped, identity())
 
 
+
+def test_busybox_fixed_scope_requires_exact_runtime_packages_and_scanner_identity():
+    result = evaluate(
+        grype(gmatch("CVE-2026-140044", "busybox", "1.37.0-r32")),
+        trivy(tmatch("CVE-2026-140044", "busybox-binsh", "1.37.0-r32")),
+        evidence(), policy(), identity(),
+    )
+    assert not result["unresolved"]
+    assert all(row["disposition"] == "fixed" for row in result["resolved"])
+
+    broken = evidence()
+    broken["additional_packages"]["ssl_client"] = "1.37.0-r31"
+    with pytest.raises(ValueError, match="BusyBox package evidence"):
+        evaluate(grype(), trivy(), broken, policy(), identity())
+
+    unresolved = evaluate(
+        grype(gmatch("CVE-2026-140044", "busybox", "1.37.0-r31")),
+        trivy(), evidence(), policy(), identity(),
+    )
+    assert unresolved["unresolved"][0]["version"] == "1.37.0-r31"
+
+
 def test_runtime_package_pair_and_library_version_are_mandatory():
     broken = evidence()
     broken["packages"]["libssl3"] = "3.5.9-r1"
@@ -195,7 +225,7 @@ def test_release_vex_is_manifest_bound_stable_and_marks_fixes():
     )
     assert first == second
     assert first["author"] == "https://github.com/milos-plavsic"
-    assert len(first["statements"]) == 13
+    assert len(first["statements"]) == 14
     assert all(row["status"] == "fixed" for row in first["statements"])
     assert all("justification" not in row for row in first["statements"])
     product = first["statements"][0]["products"][0]
