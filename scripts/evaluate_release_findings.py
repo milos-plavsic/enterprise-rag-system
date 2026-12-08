@@ -1,8 +1,7 @@
-"""Apply exact, evidence-backed product dispositions to both image scanners.
+"""Apply exact, upstream-fixed OpenSSL release evidence to both image scanners.
 
-This is the only production release exception engine. A finding is resolved only
-when its scanner identity, component version, CVE and every required runtime
-invariant match a source-controlled disposition. Everything else fails closed.
+Only the exact Alpine v3.24/main/x86_64 OpenSSL package pair at 3.5.10-r0
+can close the enumerated upstream 3.5.10 CVEs. All other findings fail closed.
 """
 from __future__ import annotations
 
@@ -16,9 +15,11 @@ BLOCKING = {"high", "critical", "unknown"}
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 EXPECTED_OPENSSL_CVES = frozenset({
-    "CVE-2026-84785", "CVE-2026-107494", "CVE-2026-121482",
-    "CVE-2026-84786", "CVE-2026-107493", "CVE-2026-124709",
-    "CVE-2026-35190",
+    "CVE-2026-35190", "CVE-2026-84785", "CVE-2026-84786",
+    "CVE-2026-88822", "CVE-2026-88823", "CVE-2026-95691",
+    "CVE-2026-95692", "CVE-2026-107493", "CVE-2026-107494",
+    "CVE-2026-107496", "CVE-2026-120666", "CVE-2026-121482",
+    "CVE-2026-124709",
 })
 
 
@@ -32,43 +33,42 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
     if policy.get("schema") != 1 or evidence.get("schema") != 1:
         raise ValueError("unsupported evidence or policy schema")
     component = policy.get("component")
-    if not isinstance(component, dict):
-        raise ValueError("component policy missing")
-    packages = component.get("packages")
-    if not isinstance(packages, list) or not packages or any(not isinstance(p, str) for p in packages):
-        raise ValueError("component packages missing")
-    if component.get("version") != "3.5.9-r1" or component.get("type") != "apk":
-        raise ValueError("unexpected OpenSSL disposition scope")
+    expected_component = {
+        "packages": ["libcrypto3", "libssl3"],
+        "version": "3.5.10-r0",
+        "type": "apk",
+        "upstream": "OpenSSL 3.5.10",
+        "origin": "openssl",
+        "branch": "v3.24",
+        "repository": "main",
+        "architecture": "x86_64",
+    }
+    if component != expected_component:
+        raise ValueError("OpenSSL package scope differs from the reviewed Alpine release")
+    if policy.get("reviewed_against") != "https://www.openssl-library.org/news/openssl-3.5-notes/":
+        raise ValueError("unexpected upstream release-note source")
+    if policy.get("alpine_repository") != "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/":
+        raise ValueError("unexpected Alpine repository")
+    fixed = policy.get("fixed_cves")
+    if not isinstance(fixed, list) or set(fixed) != EXPECTED_OPENSSL_CVES or len(fixed) != len(EXPECTED_OPENSSL_CVES):
+        raise ValueError("fixed CVE set must match the complete OpenSSL 3.5.10 release-note scope")
+    for cve in fixed:
+        if not isinstance(cve, str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cve):
+            raise ValueError("invalid fixed CVE identifier")
+    packages = component["packages"]
     runtime_packages = evidence.get("packages")
-    if not isinstance(runtime_packages, dict) or any(runtime_packages.get(p) != component["version"] for p in packages):
-        raise ValueError("runtime package evidence does not match policy")
-    invariants = evidence.get("invariants")
-    if not isinstance(invariants, dict):
-        raise ValueError("runtime invariants missing")
-    dispositions = policy.get("dispositions")
-    if not isinstance(dispositions, dict) or not dispositions:
-        raise ValueError("dispositions missing")
-    if set(dispositions) != EXPECTED_OPENSSL_CVES:
-        raise ValueError("OpenSSL disposition set must match the explicit reviewed CVE scope")
+    if not isinstance(runtime_packages, dict) or any(runtime_packages.get(name) != component["version"] for name in packages):
+        raise ValueError("runtime package evidence does not match the exact Alpine OpenSSL package pair")
+    if not isinstance(evidence.get("openssl"), str) or not evidence["openssl"].startswith("OpenSSL 3.5.10 "):
+        raise ValueError("runtime OpenSSL library version does not match 3.5.10")
     source_digest = evidence.get("source_tree_sha256")
     if not isinstance(source_digest, str) or not DIGEST.fullmatch(source_digest):
         raise ValueError("runtime source digest missing")
-    for cve, disposition in dispositions.items():
-        if not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cve):
-            raise ValueError("invalid disposition CVE")
-        if disposition.get("status") != "not_affected":
-            raise ValueError("only reviewed not_affected dispositions are accepted")
-        if disposition.get("justification") != "vulnerable_code_not_in_execute_path":
-            raise ValueError("unexpected VEX justification")
-        required = disposition.get("required_invariants")
-        if not isinstance(required, list) or not required:
-            raise ValueError("disposition lacks runtime invariants")
-        if any(invariants.get(name) is not True for name in required):
-            raise ValueError(f"runtime evidence does not satisfy {cve}")
-        impact = disposition.get("impact_statement")
-        if not isinstance(impact, str) or not impact.strip():
-            raise ValueError("disposition lacks impact statement")
-    return dispositions, set(packages)
+    for field in ("issued_at", "author", "role"):
+        value = policy.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"policy issuer metadata missing: {field}")
+    return policy, set(packages)
 
 
 def _grype_rows(report: dict) -> list[dict]:
@@ -114,7 +114,7 @@ def _trivy_rows(report: dict) -> list[dict]:
 
 
 def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: dict) -> dict:
-    dispositions, packages = _policy(policy, evidence)
+    policy, packages = _policy(policy, evidence)
     config = identity.get("config_digest")
     manifest = identity.get("manifest_digest")
     if not isinstance(config, str) or not DIGEST.fullmatch(config):
@@ -123,8 +123,7 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
         raise ValueError("invalid manifest digest")
     if grype.get("source", {}).get("target", {}).get("imageID") != config:
         raise ValueError("Grype identity mismatch")
-    if (grype.get("source", {}).get("target", {}).get("manifestDigest")
-            != identity.get("scanner_manifest_digest")):
+    if grype.get("source", {}).get("target", {}).get("manifestDigest") != identity.get("scanner_manifest_digest"):
         raise ValueError("Grype manifest mismatch")
     if trivy.get("Metadata", {}).get("ImageID") != config:
         raise ValueError("Trivy identity mismatch")
@@ -135,11 +134,11 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
     )
     resolved, unresolved = [], []
     for row in _grype_rows(grype) + _trivy_rows(trivy):
-        exact_sqlite = (
-            row["id"], row["package"], row["version"], row["type"]
-        ) == ("CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk")
+        exact_sqlite = (row["id"], row["package"], row["version"], row["type"]) == (
+            "CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk"
+        )
         exact_openssl = (
-            row["id"] in dispositions
+            row["id"] in policy["fixed_cves"]
             and row["package"] in packages
             and row["version"] == policy["component"]["version"]
             and row["type"] == policy["component"]["type"]
@@ -147,8 +146,11 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
         if exact_sqlite and sqlite_ok:
             resolved.append({**row, "disposition": "not_affected", "evidence": "sqlite_cli_absent"})
         elif exact_openssl:
-            required = dispositions[row["id"]]["required_invariants"]
-            resolved.append({**row, "disposition": "not_affected", "evidence": required})
+            resolved.append({
+                **row,
+                "disposition": "fixed",
+                "evidence": "OpenSSL 3.5.10 official release notes and exact Alpine v3.24 package identity",
+            })
         else:
             unresolved.append(row)
 
@@ -165,10 +167,15 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
 def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str) -> dict:
     if not DIGEST.fullmatch(policy_sha256) or not DIGEST.fullmatch(generator_sha256):
         raise ValueError("invalid policy or generator digest")
-    dispositions, packages = _policy(policy, evidence)
-    manifest = identity["manifest_digest"]
+    policy, packages = _policy(policy, evidence)
+    manifest = identity.get("manifest_digest")
+    if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
+        raise ValueError("invalid manifest digest")
+    product_id = identity.get("product_id")
+    if not isinstance(product_id, str) or not product_id.startswith("https://github.com/") or not product_id.endswith("/" + manifest.split(":", 1)[1]):
+        raise ValueError("invalid product identifier")
     product = {
-        "@id": identity["product_id"],
+        "@id": product_id,
         "hashes": {"sha-256": manifest.split(":", 1)[1]},
         "subcomponents": [
             {
@@ -181,20 +188,12 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
         ],
     }
     stable = "|".join([
-        manifest,
-        policy_sha256,
-        evidence["source_tree_sha256"],
-        generator_sha256,
+        manifest, policy_sha256, evidence["source_tree_sha256"], generator_sha256,
     ]).encode()
     doc_hash = hashlib.sha256(stable).hexdigest()
-    timestamp = policy.get("issued_at")
-    author = policy.get("author")
-    role = policy.get("role")
-    if not all(isinstance(value, str) and value.strip() for value in (timestamp, author, role)):
-        raise ValueError("VEX issuer metadata missing")
+    timestamp, author, role = policy["issued_at"], policy["author"], policy["role"]
     statements = []
-    for cve, disposition in sorted(dispositions.items()):
-        required = disposition["required_invariants"]
+    for cve in sorted(policy["fixed_cves"]):
         statements.append({
             "vulnerability": {
                 "@id": "https://www.cve.org/CVERecord?id=" + cve,
@@ -202,13 +201,12 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             },
             "timestamp": timestamp,
             "products": [product],
-            "status": "not_affected",
-            "justification": disposition["justification"],
-            "impact_statement": disposition["impact_statement"],
+            "status": "fixed",
+            "impact_statement": "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.24/main/x86_64 " + policy["component"]["version"] + ".",
             "status_notes": (
-                "Exact Alpine OpenSSL 3.5.9-r1 disposition. Required runtime invariants: "
-                + ", ".join(required)
-                + f". Policy {policy_sha256}; application source {evidence['source_tree_sha256']}."
+                "Fixed-release evidence is bound to the exact runtime package pair, "
+                "the verified OCI manifest, and the application source digest. "
+                f"Policy sha256:{policy_sha256.split(':', 1)[1]}; source {evidence['source_tree_sha256']}."
             ),
         })
     return {
@@ -243,9 +241,7 @@ def main() -> int:
     args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     generator_sha256 = "sha256:" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     vex = release_vex(
-        policy,
-        evidence,
-        identity,
+        policy, evidence, identity,
         "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         generator_sha256,
     )
