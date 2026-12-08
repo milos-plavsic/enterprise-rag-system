@@ -132,6 +132,9 @@ def main() -> None:
     package_ok = exact_apk("libcrypto3", "3.5.10-r0") and exact_apk("libssl3", "3.5.10-r0")
     if not package_ok or not openssl_version.startswith("OpenSSL 3.5.10 "):
         raise RuntimeError("runtime OpenSSL package/version drift")
+    busybox_packages = {name: "1.37.0-r32" for name in ("busybox", "busybox-binsh", "ssl_client")}
+    if not all(exact_apk(name, version) for name, version in busybox_packages.items()):
+        raise RuntimeError("runtime BusyBox package family is not at the fixed v3.24 revision")
 
     invariants = {
         "no_quic_stack": (
@@ -169,6 +172,7 @@ def main() -> None:
         "image_user": config.get("User"),
         "image_command": command,
         "packages": {"libcrypto3": "3.5.10-r0", "libssl3": "3.5.10-r0"},
+        "additional_packages": busybox_packages,
         "python_ssl_api_markers": ssl_api,
         "quic_packages": quic_packages,
         "source_markers": markers,
