@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "component": {
+    "packages": [
+      "libcrypto3",
+      "libssl3"
+    ],
+    "version": "3.5.10-r0",
+    "type": "apk",
+    "upstream": "OpenSSL 3.5.10",
+    "origin": "openssl",
+    "branch": "v3.24",
+    "repository": "main",
+    "architecture": "x86_64"
+  },
+  "reviewed_against": "https://www.openssl-library.org/news/openssl-3.5-notes/",
+  "alpine_repository": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/",
+  "fixed_cves": [
+    "CVE-2026-35190",
+    "CVE-2026-84785",
+    "CVE-2026-84786",
+    "CVE-2026-88822",
+    "CVE-2026-88823",
+    "CVE-2026-95691",
+    "CVE-2026-95692",
+    "CVE-2026-107493",
+    "CVE-2026-107494",
+    "CVE-2026-107496",
+    "CVE-2026-120666",
+    "CVE-2026-121482",
+    "CVE-2026-124709"
+  ],
+  "issued_at": "2026-12-08T00:00:00Z",
+  "author": "https://github.com/milos-plavsic",
+  "role": "Document Creator"
+}
