@@ -232,6 +232,13 @@ def test_release_vex_is_manifest_bound_stable_and_marks_fixes():
     assert product["hashes"]["sha-256"] == "b" * 64
     assert all(component["@id"].startswith("pkg:apk/alpine/") for component in product["subcomponents"])
     assert all("@id" in row["vulnerability"] for row in first["statements"])
+    busybox_statement = next(row for row in first["statements"] if row["vulnerability"]["name"] == "CVE-2026-140044")
+    busybox_components = busybox_statement["products"][0]["subcomponents"]
+    assert {row["@id"] for row in busybox_components} == {
+        "pkg:apk/alpine/busybox@1.37.0-r32?arch=x86_64",
+        "pkg:apk/alpine/busybox-binsh@1.37.0-r32?arch=x86_64",
+        "pkg:apk/alpine/ssl_client@1.37.0-r32?arch=x86_64",
+    }
 
 
 def test_release_vex_generator_change_changes_document_id():
