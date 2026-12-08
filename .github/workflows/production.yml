@@ -119,7 +119,7 @@ jobs:
         run: >-
           python3 scripts/evaluate_release_findings.py
           rag-grype.json rag-trivy.json rag-openssl-evidence.json
-          security/openssl-3.5.9-r1-dispositions.json rag-image-identity.json
+          security/openssl-3.5.10-r0-fixed.json rag-image-identity.json
           rag-release-decisions.json rag-release.openvex.json
       - name: Validate reviewed release OpenVEX against official schema
         id: validate_release_vex
