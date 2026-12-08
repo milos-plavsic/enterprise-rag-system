@@ -14,6 +14,8 @@ from pathlib import Path
 BLOCKING = {"high", "critical", "unknown"}
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+EXPECTED_BUSYBOX_PACKAGES = ("busybox", "busybox-binsh", "ssl_client")
+EXPECTED_BUSYBOX_CVE = "CVE-2026-140044"
 EXPECTED_OPENSSL_CVES = frozenset({
     "CVE-2026-35190", "CVE-2026-84785", "CVE-2026-84786",
     "CVE-2026-88822", "CVE-2026-88823", "CVE-2026-95691",
@@ -55,6 +57,22 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
     for cve in fixed:
         if not isinstance(cve, str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cve):
             raise ValueError("invalid fixed CVE identifier")
+    busybox_scope = policy.get("additional_fixed_components")
+    expected_busybox = [{
+        "packages": list(EXPECTED_BUSYBOX_PACKAGES),
+        "version": "1.37.0-r32",
+        "type": "apk",
+        "branch": "v3.24",
+        "repository": "main",
+        "architecture": "x86_64",
+        "fixed_cves": [EXPECTED_BUSYBOX_CVE],
+        "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
+    }]
+    if busybox_scope != expected_busybox:
+        raise ValueError("BusyBox fixed scope differs from the reviewed Alpine v3.24 release")
+    additional = evidence.get("additional_packages")
+    if not isinstance(additional, dict) or any(additional.get(name) != "1.37.0-r32" for name in EXPECTED_BUSYBOX_PACKAGES):
+        raise ValueError("runtime BusyBox package evidence does not match the exact fixed package family")
     packages = component["packages"]
     runtime_packages = evidence.get("packages")
     if not isinstance(runtime_packages, dict) or any(runtime_packages.get(name) != component["version"] for name in packages):
@@ -143,6 +161,13 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
             and row["version"] == policy["component"]["version"]
             and row["type"] == policy["component"]["type"]
         )
+        busybox = policy["additional_fixed_components"][0]
+        exact_busybox = (
+            row["id"] in busybox["fixed_cves"]
+            and row["package"] in busybox["packages"]
+            and row["version"] == busybox["version"]
+            and row["type"] == busybox["type"]
+        )
         if exact_sqlite and sqlite_ok:
             resolved.append({**row, "disposition": "not_affected", "evidence": "sqlite_cli_absent"})
         elif exact_openssl:
@@ -150,6 +175,12 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
                 **row,
                 "disposition": "fixed",
                 "evidence": "OpenSSL 3.5.10 official release notes and exact Alpine v3.24 package identity",
+            })
+        elif exact_busybox:
+            resolved.append({
+                **row,
+                "disposition": "fixed",
+                "evidence": "Alpine v3.24 fixed BusyBox package family 1.37.0-r32 and exact runtime package identity",
             })
         else:
             unresolved.append(row)
@@ -174,26 +205,35 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
     product_id = identity.get("product_id")
     if not isinstance(product_id, str) or not product_id.startswith("https://github.com/") or not product_id.endswith("/" + manifest.split(":", 1)[1]):
         raise ValueError("invalid product identifier")
-    product = {
-        "@id": product_id,
-        "hashes": {"sha-256": manifest.split(":", 1)[1]},
-        "subcomponents": [
-            {
-                "@id": f"pkg:apk/alpine/{package}@{policy['component']['version']}?arch=x86_64",
-                "identifiers": {
-                    "purl": f"pkg:apk/alpine/{package}@{policy['component']['version']}?arch=x86_64"
-                },
-            }
-            for package in sorted(packages)
-        ],
-    }
+    busybox_scope = policy["additional_fixed_components"][0]
+    fixed_scopes = [
+        (cve, packages, policy["component"]["version"])
+        for cve in sorted(policy["fixed_cves"])
+        for packages in [policy["component"]["packages"]]
+    ] + [
+        (cve, busybox_scope["packages"], busybox_scope["version"])
+        for cve in sorted(busybox_scope["fixed_cves"])
+    ]
     stable = "|".join([
         manifest, policy_sha256, evidence["source_tree_sha256"], generator_sha256,
     ]).encode()
     doc_hash = hashlib.sha256(stable).hexdigest()
     timestamp, author, role = policy["issued_at"], policy["author"], policy["role"]
     statements = []
-    for cve in sorted(policy["fixed_cves"]):
+    for cve, scoped_packages, scoped_version in fixed_scopes:
+        product = {
+            "@id": product_id,
+            "hashes": {"sha-256": manifest.split(":", 1)[1]},
+            "subcomponents": [
+                {
+                    "@id": f"pkg:apk/alpine/{package}@{scoped_version}?arch=x86_64",
+                    "identifiers": {
+                        "purl": f"pkg:apk/alpine/{package}@{scoped_version}?arch=x86_64"
+                    },
+                }
+                for package in sorted(scoped_packages)
+            ],
+        }
         statements.append({
             "vulnerability": {
                 "@id": "https://www.cve.org/CVERecord?id=" + cve,
@@ -202,7 +242,11 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             "timestamp": timestamp,
             "products": [product],
             "status": "fixed",
-            "impact_statement": "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.24/main/x86_64 " + policy["component"]["version"] + ".",
+            "impact_statement": (
+                "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.24/main/x86_64 " + policy["component"]["version"] + "."
+                if cve in policy["fixed_cves"] else
+                "Fixed in the Alpine v3.24/main/x86_64 BusyBox package family " + busybox_scope["version"] + "."
+            ),
             "status_notes": (
                 "Fixed-release evidence is bound to the exact runtime package pair, "
                 "the verified OCI manifest, and the application source digest. "
