@@ -1,4 +1,4 @@
-"""Collect fail-closed runtime evidence for OpenSSL reachability dispositions."""
+"""Collect supplemental runtime observations; this is not a proof of OpenSSL non-reachability."""
 from __future__ import annotations
 
 import hashlib
@@ -179,6 +179,11 @@ def main() -> None:
         "system_openssl_consumers": consumers,
         "unexpected_system_openssl_consumers": unexpected,
         "cryptography_native_binding": cryptography_probe,
+        "reachability_scope_limitation": (
+            "Supplemental observation only. CPython _ssl and _hashlib may consume system OpenSSL; "
+            "source-marker and ELF mapping checks are not exhaustive proofs that vulnerable "
+            "native-library paths are unreachable. CVE disposition relies on the exact fixed package release."
+        ),
         "invariants": invariants,
     }
     rendered = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
