@@ -47,9 +47,19 @@ BusyBox httpd is installed, enabled or reachable in this application.
 
 The release gate evaluates both Grype and Trivy findings against exact
 package names, versions and APK type, with runtime package evidence. It does
-not waive unrelated high, critical or unknown findings. A successful build
-and release-policy evaluation are required before review; this is not a
-deployment approval.
+not waive unrelated high, critical or unknown findings. The reviewed release
+VEX contains fixed-package statements only; it does not serialize the SQLite
+`not_affected` disposition. The manifest-bound `rag-release-decisions.json`
+artifact is authoritative for all evaluated scanner dispositions, including
+SQLite `not_affected` and unresolved findings. Consumers must retain and
+consult both artifacts. A successful build and release-policy evaluation are
+required before review; this is not a deployment approval.
+
+The image identity receipt separately records whether Buildx config and
+manifest digests were both available and cross-checked. A `partial` or
+`unavailable` Buildx metadata status is an explicit limitation in that
+corroborating source; the independently verified archive, OCI manifest and
+scanner identity checks remain the portable image-identity basis.
 
 ## Recovery and monitoring
 
