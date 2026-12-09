@@ -72,8 +72,13 @@ function Assert-PolicyRequestShape {
             throw "Invalid canonical policy: app-bound required_status_checks.checks must not be empty."
         }
         foreach ($Check in $Checks) {
-            if ([string]::IsNullOrWhiteSpace([string]$Check.context)) {
-                throw "Invalid canonical policy: every required status check needs a non-empty context."
+            if ($null -eq $Check) {
+                throw "Invalid canonical policy: required status checks must not contain null entries."
+            }
+            $ContextProperty = $Check.PSObject.Properties["context"]
+            if ($null -eq $ContextProperty -or $ContextProperty.Value -isnot [string] -or
+                [string]::IsNullOrWhiteSpace($ContextProperty.Value)) {
+                throw "Invalid canonical policy: every status check context must be a non-empty string."
             }
             $AppIdProperty = $Check.PSObject.Properties["app_id"]
             if ($null -eq $AppIdProperty -or $null -eq $AppIdProperty.Value) {
@@ -83,6 +88,8 @@ function Assert-PolicyRequestShape {
                 throw "Invalid canonical policy: every app_id must be an integer."
             }
         }
+        # Reject duplicate canonical pairs before any GitHub API mutation.
+        Get-ValidatedStatusCheckKeys $Checks "canonical required status checks" | Out-Null
     }
 }
 
@@ -219,14 +226,14 @@ function Assert-BranchProtectionMatchesPolicy {
 
     $ExpectedChecks = @(
         Get-ValidatedStatusCheckKeys $Expected.required_status_checks.checks "canonical required status checks" |
-            Sort-Object
+            Sort-Object -CaseSensitive
     )
     $ActualCheckEntries = Get-RequiredPropertyValue $ActualStatusChecks "checks" "required_status_checks"
     $ActualChecks = @(
         Get-ValidatedStatusCheckKeys $ActualCheckEntries "live required status checks" |
-            Sort-Object
+            Sort-Object -CaseSensitive
     )
-    $Diff = @(Compare-Object -ReferenceObject $ExpectedChecks -DifferenceObject $ActualChecks)
+    $Diff = @(Compare-Object -ReferenceObject $ExpectedChecks -DifferenceObject $ActualChecks -CaseSensitive)
     if ($Diff.Count -ne 0) {
         $Rendered = ($Diff | Out-String).Trim()
         throw "Verification failed: required status checks differ from policy.`n$Rendered"
@@ -288,6 +295,12 @@ if ($SelfTest) {
         @{ Name = "required_checks"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks | Select-Object -Skip 1) } },
         @{ Name = "status_check_app_id_string"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = [string]$x.required_status_checks.checks[0].app_id } },
         @{ Name = "status_check_context_empty"; Apply = { param($x) $x.required_status_checks.checks[0].context = " " } },
+        @{ Name = "status_check_context_case_mismatch"; Apply = {
+            param($x)
+            $original = [string]$x.required_status_checks.checks[0].context
+            $upper = $original.ToUpperInvariant()
+            $x.required_status_checks.checks[0].context = if ($original -ceq $upper) { $original.ToLowerInvariant() } else { $upper }
+        } },
         @{ Name = "status_check_duplicate_pair"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks) + @($x.required_status_checks.checks[0]) } },
         @{ Name = "status_check_null_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = $null } }
     )
@@ -305,6 +318,19 @@ if ($SelfTest) {
         if (-not $Rejected) {
             throw "Self-test failed: verifier accepted mutated field '$($Case.Name)'."
         }
+    }
+
+    $DuplicateCanonicalPolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $DuplicateCanonicalPolicy.required_status_checks.checks = @($DuplicateCanonicalPolicy.required_status_checks.checks) + @($DuplicateCanonicalPolicy.required_status_checks.checks[0])
+    $Rejected = $false
+    try {
+        Assert-PolicyRequestShape $DuplicateCanonicalPolicy
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: canonical request preflight accepted duplicate context/App ID pairs."
     }
 
     foreach ($MissingReviewField in @("dismiss_stale_reviews", "require_code_owner_reviews", "required_approving_review_count", "require_last_push_approval")) {
