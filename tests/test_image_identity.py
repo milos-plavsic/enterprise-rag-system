@@ -243,3 +243,23 @@ def test_archive_manifest_duplicate_keys_are_rejected(tmp_path):
         write_member(archive, "blobs/sha256/" + BUILD_MANIFEST[7:], OCI_MANIFEST_BYTES)
     with pytest.raises(ValueError, match="invalid Docker archive manifest"):
         archive_identity(path, REF)
+
+
+
+def test_archive_inspection_uses_the_same_private_snapshot_that_was_hashed(tmp_path, monkeypatch):
+    path = docker_archive(tmp_path)
+    original_bytes = path.read_bytes()
+    original_open = tarfile.open
+    observed = {}
+
+    def mutate_source_before_snapshot_inspection(*args, **kwargs):
+        observed["fileobj"] = kwargs.get("fileobj")
+        path.write_bytes(b"replacement archive after source snapshot")
+        return original_open(*args, **kwargs)
+
+    monkeypatch.setattr(tarfile, "open", mutate_source_before_snapshot_inspection)
+    receipt = archive_identity(path, REF)
+
+    assert observed["fileobj"] is not None
+    assert receipt["archive_sha256"] == "sha256:" + hashlib.sha256(original_bytes).hexdigest()
+    assert receipt["config_digest"] == CONFIG
