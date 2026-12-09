@@ -187,3 +187,28 @@ def test_buildx_manifest_must_match_actual_archive_manifest(tmp_path):
     metadata["containerimage.descriptor"]["digest"] = metadata["containerimage.digest"]
     with pytest.raises(ValueError, match="Buildx manifest differs"):
         identity(metadata, report(), REF, archive_identity(docker_archive(tmp_path), REF))
+
+
+def test_descriptor_digest_is_checked_when_top_level_buildx_digest_is_missing(tmp_path):
+    metadata = {
+        "containerimage.descriptor": {
+            "digest": "sha256:" + "a" * 64,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        }
+    }
+    archive = archive_identity(docker_archive(tmp_path), REF)
+    with pytest.raises(ValueError, match="descriptor differs from archived OCI manifest"):
+        identity(metadata, report(), REF, archive)
+
+
+def test_matching_descriptor_digest_is_retained_as_partial_buildx_evidence(tmp_path):
+    metadata = {
+        "containerimage.descriptor": {
+            "digest": BUILD_MANIFEST,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        }
+    }
+    archive = archive_identity(docker_archive(tmp_path), REF)
+    receipt = identity(metadata, report(), REF, archive)
+    assert receipt["manifest_digest"] == BUILD_MANIFEST
+    assert receipt["buildx_metadata_status"] == "unavailable"
