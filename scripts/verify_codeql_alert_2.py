@@ -25,6 +25,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 REPO = "milos-plavsic/enterprise-rag-system"
 PR_NUMBER = 10
 ALERT_NUMBER = 2
@@ -70,7 +75,7 @@ def api_get(path: str, token: str) -> object:
     if len(raw) > 1_048_576:
         raise VerificationError("GitHub evidence unexpectedly large")
     try:
-        return json.loads(raw)
+        return strict_json_loads(raw)
     except (ValueError, UnicodeError) as exc:
         raise VerificationError("Malformed GitHub evidence") from exc
 
