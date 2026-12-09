@@ -16,7 +16,6 @@ All queries are read-only and fail closed.
 """
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
