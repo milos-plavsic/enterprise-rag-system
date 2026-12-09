@@ -167,9 +167,10 @@ jobs:
           upload-release-assets: false
       - run: |
           python3 - <<'PY'
-          import hashlib, json
+          import hashlib
           from pathlib import Path
-          identity = json.loads(Path("rag-image-identity.json").read_text())
+          from scripts.strict_json import loads as strict_json_loads
+          identity = strict_json_loads(Path("rag-image-identity.json").read_bytes())
           digest = hashlib.sha256()
           with Path("rag-image.tar").open("rb") as stream:
               for block in iter(lambda: stream.read(1024 * 1024), b""):
