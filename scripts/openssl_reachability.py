@@ -12,6 +12,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 APP = Path("/app")
 ALLOWED_SYSTEM_OPENSSL_CONSUMERS = ("_ssl.", "_hashlib.")
 SOURCE_MARKERS = {
@@ -156,7 +161,7 @@ def main() -> None:
     if len(sys.argv) != 3:
         raise SystemExit("usage: openssl_reachability.py IMAGE_INSPECT_JSON OUTPUT_JSON")
     inspect_path, output_path = map(Path, sys.argv[1:])
-    image = json.loads(inspect_path.read_text(encoding="utf-8"))
+    image = strict_json_loads(inspect_path.read_bytes())
     if not isinstance(image, list) or len(image) != 1:
         raise RuntimeError("unexpected Docker image inspect payload")
     config = image[0].get("Config", {})
@@ -191,8 +196,8 @@ def main() -> None:
         "print(json.dumps({'binding': binding.__file__, 'system_openssl_maps': rows}))"
     )
     try:
-        cryptography_probe = json.loads(run(sys.executable, "-I", "-c", probe))
-    except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+        cryptography_probe = strict_json_loads(run(sys.executable, "-I", "-c", probe))
+    except (subprocess.CalledProcessError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError("cannot inspect cryptography native binding") from exc
     cryptography_maps = cryptography_probe.get("system_openssl_maps")
     if not isinstance(cryptography_maps, list) or any(not isinstance(row, str) for row in cryptography_maps):
