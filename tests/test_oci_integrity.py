@@ -44,10 +44,15 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     compressed = gzip.compress(plain, mtime=0) if compression == "gzip" else plain
     layer_name = "blobs/sha256/" + digest(compressed).split(":")[1]
     layer_bytes = compressed
-    if mutation in {"modified_layer_blob", "corrupt_gzip_crc"}:
+    if mutation == "modified_layer_blob":
         layer_bytes = compressed[:-1] + bytes([compressed[-1] ^ 0xFF])
-        if mutation == "corrupt_gzip_crc":
-            layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
+    if mutation == "corrupt_gzip_crc":
+        # The gzip trailer starts with the four-byte CRC32; mutate it while
+        # updating the OCI digest so decompression integrity is what rejects it.
+        layer_bytes = (
+            compressed[:-8] + bytes([compressed[-8] ^ 0xFF]) + compressed[-7:]
+        )
+        layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
     if mutation == "trailing_gzip":
         layer_bytes = compressed + b"untrusted-extra-bytes"
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
