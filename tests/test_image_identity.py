@@ -7,6 +7,7 @@ import tarfile
 import pytest
 
 from scripts.image_identity import archive_identity, identity
+from scripts.strict_json import loads as strict_json_loads
 
 REF = "rag-candidate:test"
 CONFIG_BYTES = json.dumps(
@@ -214,3 +215,31 @@ def test_matching_descriptor_digest_is_retained_as_partial_buildx_evidence(tmp_p
     assert receipt["manifest_digest"] == BUILD_MANIFEST
     assert receipt["buildx_metadata_status"] == "unavailable"
     assert receipt["buildx_descriptor_digest"] == BUILD_MANIFEST
+
+
+
+def test_strict_json_rejects_duplicate_keys_at_every_object_depth():
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        strict_json_loads('{"containerimage.digest":"sha256:' + "a" * 64 + '","containerimage.digest":"sha256:' + "b" * 64 + '"}')
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        strict_json_loads('{"descriptor":{"digest":"one","digest":"two"}}')
+
+
+def test_archive_manifest_duplicate_keys_are_rejected(tmp_path):
+    path = tmp_path / "duplicate-manifest.tar"
+    config_name = hashlib.sha256(CONFIG_BYTES).hexdigest() + ".json"
+    manifest = (
+        '[{"Config":"' + config_name + '","RepoTags":["' + REF +
+        '"],"RepoTags":["' + REF + '"],"Layers":[]}]'
+    ).encode()
+    index = json.dumps({
+        "schemaVersion": 2,
+        "manifests": [{"digest": BUILD_MANIFEST, "size": len(OCI_MANIFEST_BYTES)}],
+    }, separators=(",", ":")).encode()
+    with tarfile.open(path, "w") as archive:
+        write_member(archive, "manifest.json", manifest)
+        write_member(archive, config_name, CONFIG_BYTES)
+        write_member(archive, "index.json", index)
+        write_member(archive, "blobs/sha256/" + BUILD_MANIFEST[7:], OCI_MANIFEST_BYTES)
+    with pytest.raises(ValueError, match="invalid Docker archive manifest"):
+        archive_identity(path, REF)
