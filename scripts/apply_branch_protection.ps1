@@ -108,7 +108,7 @@ function Get-ValidatedStatusCheckKeys {
         throw "Verification unverified: $Context collection is empty."
     }
 
-    $Seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+    $Seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
     $Keys = @()
     foreach ($Check in $Items) {
         if ($null -eq $Check) {
@@ -304,6 +304,30 @@ if ($SelfTest) {
         @{ Name = "status_check_duplicate_pair"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks) + @($x.required_status_checks.checks[0]) } },
         @{ Name = "status_check_null_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = $null } }
     )
+
+    $CaseOnlyDuplicate = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $OriginalContext = [string]$CaseOnlyDuplicate.required_status_checks.checks[0].context
+    $CaseVariant = if ($OriginalContext -ceq $OriginalContext.ToUpperInvariant()) {
+        $OriginalContext.ToLowerInvariant()
+    } else {
+        $OriginalContext.ToUpperInvariant()
+    }
+    $CaseOnlyDuplicate.required_status_checks.checks = @($CaseOnlyDuplicate.required_status_checks.checks) + @(
+        [pscustomobject]@{
+            context = $CaseVariant
+            app_id = $CaseOnlyDuplicate.required_status_checks.checks[0].app_id
+        }
+    )
+    $Rejected = $false
+    try {
+        Assert-BranchProtectionMatchesPolicy $Expected $CaseOnlyDuplicate $BranchFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: verifier accepted case-only duplicate context/App ID pairs."
+    }
 
     foreach ($Case in $Cases) {
         $Candidate = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
