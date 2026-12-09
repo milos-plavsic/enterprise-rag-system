@@ -134,6 +134,7 @@ def test_missing_buildx_digest_fields_are_allowed_when_archive_and_grype_agree(t
     assert receipt["buildx_config_digest"] is None
     assert receipt["buildx_manifest_digest"] is None
     assert receipt["buildx_metadata_status"] == "unavailable"
+    assert receipt["buildx_descriptor_digest"] == BUILD_MANIFEST
     assert receipt["buildx_metadata_missing_fields"] == [
         "containerimage.config.digest", "containerimage.digest"
     ]
