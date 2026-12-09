@@ -82,6 +82,10 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
         },
         "layers": [layer_descriptor],
     })
+    if mutation == "duplicate_manifest_key":
+        image_manifest = image_manifest.replace(
+            b'"schemaVersion":2', b'"schemaVersion":2,"schemaVersion":2', 1
+        )
     manifest_digest = digest(image_manifest)
     index = as_json({
         "schemaVersion": 2,
@@ -150,6 +154,7 @@ def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
     "wrong_index_media_type",
     "wrong_index_os",
     "duplicate_index_key",
+    "duplicate_manifest_key",
 ])
 def test_every_image_content_or_identity_tamper_fails_closed(tmp_path, mutation):
     path, _ = candidate(tmp_path, mutation=mutation)
