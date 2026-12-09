@@ -44,8 +44,10 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     compressed = gzip.compress(plain, mtime=0) if compression == "gzip" else plain
     layer_name = "blobs/sha256/" + digest(compressed).split(":")[1]
     layer_bytes = compressed
-    if mutation == "modified_layer_blob":
+    if mutation in {"modified_layer_blob", "corrupt_gzip_crc"}:
         layer_bytes = compressed[:-1] + bytes([compressed[-1] ^ 0xFF])
+        if mutation == "corrupt_gzip_crc":
+            layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
     if mutation == "trailing_gzip":
         layer_bytes = compressed + b"untrusted-extra-bytes"
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
@@ -56,6 +58,8 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     diff_id = digest(plain)
     if mutation == "incorrect_diff_id":
         diff_id = "sha256:" + "f" * 64
+    if mutation == "invalid_diff_id":
+        diff_id = "sha256:not-a-digest"
     config = as_json({
         "architecture": "arm64" if mutation == "wrong_config_arch" else "amd64",
         "os": "windows" if mutation == "wrong_config_os" else "linux",
@@ -65,7 +69,9 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
 
     layer_descriptor = {
         "mediaType": PLAIN if compression == "plain" else GZIP,
-        "digest": digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip"} else digest(compressed),
+        "digest": ("sha256:not-a-digest" if mutation == "invalid_layer_digest"
+                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc"}
+                  else digest(compressed)),
         "size": len(layer_bytes) + (1 if mutation == "incorrect_layer_size" else 0),
     }
     if mutation == "unsupported_compression":
@@ -90,7 +96,8 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     index = as_json({
         "schemaVersion": 2,
         "manifests": [
-            {"digest": manifest_digest, "size": len(image_manifest),
+            {"digest": "sha256:not-a-digest" if mutation == "invalid_index_digest" else manifest_digest,
+             "size": len(image_manifest),
              "mediaType": ("application/x-malformed" if mutation == "wrong_index_media_type"
                            else "application/vnd.oci.image.manifest.v1+json"),
              "platform": {"os": "windows" if mutation == "wrong_index_os" else "linux",
@@ -134,6 +141,10 @@ def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
 
 @pytest.mark.parametrize("mutation", [
     "modified_layer_blob",
+    "corrupt_gzip_crc",
+    "invalid_layer_digest",
+    "invalid_diff_id",
+    "invalid_index_digest",
     "trailing_gzip",
     "truncated_gzip",
     "incorrect_diff_id",
