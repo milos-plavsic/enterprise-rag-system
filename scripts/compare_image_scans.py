@@ -6,6 +6,11 @@ import json
 import re
 from pathlib import Path
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 BLOCKING = {"high", "critical", "unknown"}
@@ -116,7 +121,7 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     report = compare(
-        json.loads(args.grype.read_bytes()),
+        strict_json_loads(args.grype.read_bytes()),
         json.loads(args.trivy.read_bytes()),
         json.loads(args.identity.read_bytes()),
     )
