@@ -181,7 +181,8 @@ jobs:
           sha256sum rag-image.tar.gz rag-image.id rag.spdx.json rag.cdx.json \
             rag-build-metadata.json rag-image-identity.json rag-grype.json rag-trivy.json \
             rag-scan-comparison.json rag-investigation.openvex.json rag-openssl-evidence.json \
-            rag-release-decisions.json rag-release.openvex.json > SHA256SUMS
+            rag-release-decisions.json rag-release.openvex.json \
+            security/openssl-3.5.10-r0-fixed.json > SHA256SUMS
       - name: Verify release checksum manifest
         run: sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -201,6 +202,7 @@ jobs:
             rag-openssl-evidence.json
             rag-release-decisions.json
             rag-release.openvex.json
+            security/openssl-3.5.10-r0-fixed.json
             SHA256SUMS
           if-no-files-found: error
   attest:
@@ -218,4 +220,4 @@ jobs:
       - run: sha256sum --check SHA256SUMS
       - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
         with:
-          subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json, rag.cdx.json, rag-image-identity.json, rag-investigation.openvex.json, rag-release.openvex.json
+          subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json, rag.cdx.json, rag-build-metadata.json, rag-image-identity.json, rag-grype.json, rag-trivy.json, rag-scan-comparison.json, rag-investigation.openvex.json, rag-openssl-evidence.json, rag-release-decisions.json, rag-release.openvex.json, security/openssl-3.5.10-r0-fixed.json, SHA256SUMS
