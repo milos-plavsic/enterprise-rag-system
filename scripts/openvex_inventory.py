@@ -118,7 +118,7 @@ def main() -> None:
     generator = Path(__file__).read_bytes()
     document = investigation(
         strict_json_loads(raw),
-        json.loads(args.identity.read_bytes()),
+        strict_json_loads(args.identity.read_bytes()),
         "sha256:" + hashlib.sha256(raw).hexdigest(),
         "sha256:" + hashlib.sha256(generator).hexdigest(),
     )
