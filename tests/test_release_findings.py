@@ -143,6 +143,10 @@ def test_sqlite_disposition_requires_runtime_invariants():
         evidence(), policy(), identity(),
     )
     assert not result["unresolved"]
+    assert all(
+        row["evidence"] == "sqlite_cli_absent_and_runtime_patched"
+        for row in result["resolved"]
+    )
 
     broken = evidence()
     broken["invariants"]["sqlite_cli_absent"] = False
