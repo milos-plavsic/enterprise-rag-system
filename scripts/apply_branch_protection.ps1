@@ -87,6 +87,9 @@ function Assert-PolicyRequestShape {
             if ($AppIdProperty.Value -isnot [int] -and $AppIdProperty.Value -isnot [long]) {
                 throw "Invalid canonical policy: every app_id must be an integer."
             }
+            if ($AppIdProperty.Value -le 0) {
+                throw "Invalid canonical policy: every app_id must be a positive integer."
+            }
         }
         # Reject duplicate canonical pairs before any GitHub API mutation.
         Get-ValidatedStatusCheckKeys $Checks "canonical required status checks" | Out-Null
@@ -126,6 +129,9 @@ function Get-ValidatedStatusCheckKeys {
         $AppId = $AppIdProperty.Value
         if ($null -ne $AppId -and $AppId -isnot [int] -and $AppId -isnot [long]) {
             throw "Verification unverified: $Context.app_id must be an integer or null."
+        }
+        if ($null -ne $AppId -and $AppId -le 0) {
+            throw "Verification failed: $Context.app_id must be a positive integer."
         }
 
         $Key = "$ContextValue|$AppId"
@@ -302,7 +308,9 @@ if ($SelfTest) {
             $x.required_status_checks.checks[0].context = if ($original -ceq $upper) { $original.ToLowerInvariant() } else { $upper }
         } },
         @{ Name = "status_check_duplicate_pair"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks) + @($x.required_status_checks.checks[0]) } },
-        @{ Name = "status_check_null_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = $null } }
+        @{ Name = "status_check_null_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = $null } },
+        @{ Name = "status_check_zero_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = 0 } },
+        @{ Name = "status_check_negative_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = -1 } }
     )
 
     $CaseOnlyDuplicate = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
@@ -327,6 +335,15 @@ if ($SelfTest) {
     }
     if (-not $Rejected) {
         throw "Self-test failed: verifier accepted case-only duplicate context/App ID pairs."
+    }
+
+    $SharedContextDifferentApps = @(
+        [pscustomobject]@{ context = "shared-context"; app_id = 15368 },
+        [pscustomobject]@{ context = "shared-context"; app_id = 57789 }
+    )
+    $SharedContextKeys = @(Get-ValidatedStatusCheckKeys $SharedContextDifferentApps "distinct App ID self-test")
+    if ($SharedContextKeys.Count -ne 2 -or $SharedContextKeys[0] -eq $SharedContextKeys[1]) {
+        throw "Self-test failed: distinct App IDs sharing a context were not treated as distinct checks."
     }
 
     foreach ($Case in $Cases) {
