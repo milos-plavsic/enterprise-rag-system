@@ -8,6 +8,11 @@ import re
 import tarfile
 import zlib
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 from pathlib import PurePosixPath
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -60,7 +65,7 @@ def verify_oci_archive(
     deployable image identity. All compressed blobs and uncompressed diff IDs
     are checked against the archive's own OCI manifest and image config.
     """
-    index = json.loads(_read_member(archive, "index.json", MAX_MANIFEST_BYTES))
+    index = strict_json_loads(_read_member(archive, "index.json", MAX_MANIFEST_BYTES))
     descriptors = index.get("manifests")
     if (
         index.get("schemaVersion") != 2
@@ -93,7 +98,7 @@ def verify_oci_archive(
         or "sha256:" + hashlib.sha256(manifest_raw).hexdigest() != canonical_digest
     ):
         raise ValueError("OCI index manifest descriptor does not match blob bytes")
-    manifest = json.loads(manifest_raw)
+    manifest = strict_json_loads(manifest_raw)
     if (
         not isinstance(manifest, dict)
         or manifest.get("schemaVersion") != 2
@@ -113,7 +118,7 @@ def verify_oci_archive(
         or manifest_config.get("size") != len(config_raw)
     ):
         raise ValueError("OCI image manifest does not reference archive config")
-    config = json.loads(config_raw)
+    config = strict_json_loads(config_raw)
     if (
         not isinstance(config, dict)
         or config.get("os") != "linux"
