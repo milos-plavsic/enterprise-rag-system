@@ -314,10 +314,10 @@ def main() -> int:
     identity_raw = args.identity.read_bytes()
     generator_raw = Path(__file__).read_bytes()
     grype = strict_json_loads(grype_raw)
-    trivy = json.loads(trivy_raw)
-    evidence = json.loads(runtime_raw)
-    policy = json.loads(policy_raw)
-    identity = json.loads(identity_raw)
+    trivy = strict_json_loads(trivy_raw)
+    evidence = strict_json_loads(runtime_raw)
+    policy = strict_json_loads(policy_raw)
+    identity = strict_json_loads(identity_raw)
     decisions = evaluate(grype, trivy, evidence, policy, identity)
     decisions["input_evidence_sha256"] = input_evidence_sha256(
         grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, generator_raw
