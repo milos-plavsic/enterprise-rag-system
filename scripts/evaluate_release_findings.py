@@ -273,6 +273,25 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
     }
 
 
+def input_evidence_sha256(
+    grype_raw: bytes,
+    trivy_raw: bytes,
+    runtime_raw: bytes,
+    policy_raw: bytes,
+    identity_raw: bytes,
+    generator_raw: bytes,
+) -> dict[str, str]:
+    """Hash every input and the exact evaluator used to produce release decisions."""
+    return {
+        "grype_report": "sha256:" + hashlib.sha256(grype_raw).hexdigest(),
+        "trivy_report": "sha256:" + hashlib.sha256(trivy_raw).hexdigest(),
+        "runtime_evidence": "sha256:" + hashlib.sha256(runtime_raw).hexdigest(),
+        "release_policy": "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
+        "image_identity": "sha256:" + hashlib.sha256(identity_raw).hexdigest(),
+        "decision_generator": "sha256:" + hashlib.sha256(generator_raw).hexdigest(),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("grype", type=Path)
@@ -283,15 +302,23 @@ def main() -> int:
     parser.add_argument("decisions", type=Path)
     parser.add_argument("vex", type=Path)
     args = parser.parse_args()
-    grype = json.loads(args.grype.read_bytes())
-    trivy = json.loads(args.trivy.read_bytes())
-    evidence = json.loads(args.evidence.read_bytes())
+    grype_raw = args.grype.read_bytes()
+    trivy_raw = args.trivy.read_bytes()
+    runtime_raw = args.evidence.read_bytes()
     policy_raw = args.policy.read_bytes()
+    identity_raw = args.identity.read_bytes()
+    generator_raw = Path(__file__).read_bytes()
+    grype = json.loads(grype_raw)
+    trivy = json.loads(trivy_raw)
+    evidence = json.loads(runtime_raw)
     policy = json.loads(policy_raw)
-    identity = json.loads(args.identity.read_bytes())
+    identity = json.loads(identity_raw)
     decisions = evaluate(grype, trivy, evidence, policy, identity)
+    decisions["input_evidence_sha256"] = input_evidence_sha256(
+        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, generator_raw
+    )
     args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    generator_sha256 = "sha256:" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    generator_sha256 = "sha256:" + hashlib.sha256(generator_raw).hexdigest()
     vex = release_vex(
         policy, evidence, identity,
         "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
