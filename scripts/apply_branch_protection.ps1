@@ -362,7 +362,6 @@ if ($SelfTest) {
     }
 
     $DistinctAppIdCanonicalPolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-    $firstCheck = $DistinctAppIdCanonicalPolicy.required_status_checks.checks[0]
     $DistinctAppIdCanonicalPolicy.required_status_checks.checks = @(
         [pscustomobject]@{ context = "shared-context"; app_id = 15368 },
         [pscustomobject]@{ context = "shared-context"; app_id = 57789 }
