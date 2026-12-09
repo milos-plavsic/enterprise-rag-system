@@ -206,6 +206,9 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
         "verified_layer_count": archive_receipt["verified_layer_count"],
         "config_digest": config,
         "buildx_manifest_digest": build_manifest,
+        "buildx_descriptor_digest": (
+            descriptor.get("digest") if isinstance(descriptor, dict) else None
+        ),
         "buildx_config_digest": build_config,
         "buildx_metadata_status": buildx_metadata_status,
         "buildx_metadata_missing_fields": buildx_missing_fields,
