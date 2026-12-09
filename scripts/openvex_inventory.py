@@ -7,6 +7,11 @@ import json
 import re
 from pathlib import Path
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 CVE = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}\Z")
 AUTHOR = "https://github.com/milos-plavsic"
@@ -112,7 +117,7 @@ def main() -> None:
     raw = args.report.read_bytes()
     generator = Path(__file__).read_bytes()
     document = investigation(
-        json.loads(raw),
+        strict_json_loads(raw),
         json.loads(args.identity.read_bytes()),
         "sha256:" + hashlib.sha256(raw).hexdigest(),
         "sha256:" + hashlib.sha256(generator).hexdigest(),
