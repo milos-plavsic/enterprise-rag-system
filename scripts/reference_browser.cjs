@@ -6,6 +6,7 @@ const https = require('node:https');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
+const { safeEndpoint } = require('./reference_url.cjs');
 
 const directory = process.env.RAG_LAB_PATH;
 const origin = 'http://localhost:8000';
@@ -42,7 +43,7 @@ const signIn = async (page, user, hash = '', expectCallback = true) => {
   await page.locator('#username').waitFor({state:'visible',timeout:45000});
   const idpPageUrl = new URL(page.url());
   assert.ok(isIdpAuth(idpPageUrl),
-    `unexpected identity-provider endpoint ${idpPageUrl.origin}${idpPageUrl.pathname}`);
+    `unexpected identity-provider endpoint ${safeEndpoint(idpPageUrl)}`);
   await page.locator('#username').fill(user);
   await page.locator('#password').fill(accounts[user].password);
   const submitted = page.waitForResponse(isCredentialPost,{timeout:45000});
