@@ -141,7 +141,7 @@ jobs:
           name: base-evaluation-${{ matrix.name }}-${{ github.sha }}
           path: evaluation/
           if-no-files-found: error
-      - name: Require every evaluation stage to complete successfully
+      - name: Require complete evaluation evidence
         if: always()
         env:
           BUILD: ${{ steps.build.outcome }}
@@ -152,12 +152,30 @@ jobs:
           SBOM: ${{ steps.sbom.outcome }}
         run: |
           set -euo pipefail
-          failed=0
-          for stage in BUILD RUNTIME SMOKE SCAN GATE SBOM; do
+          # A candidate that fails a runtime, deployment-smoke, or vulnerability
+          # policy check is a valid negative evaluation, not a failed evidence run.
+          # Keep that rejection visible in outcomes.json and the job summary.
+          # The job itself fails only when the evaluation is incomplete or the
+          # evidence-generation stages (build, scan, SBOM) did not complete.
+          [[ "$BUILD" == success ]] || {
+            echo "::error::Candidate build/evidence collection failed (outcome=$BUILD)."
+            exit 1
+          }
+          for stage in RUNTIME SMOKE GATE; do
             value="${!stage}"
-            if [[ "$value" != success ]]; then
-              echo "::error::Required evaluation stage $stage did not succeed (outcome=$value)."
-              failed=1
+            if [[ -z "$value" || "$value" == skipped || "$value" == cancelled ]]; then
+              echo "::error::Evaluation stage $stage did not run (outcome=$value)."
+              exit 1
+            fi
+            if [[ "$value" == failure ]]; then
+              echo "::notice::Candidate rejected by $stage; negative result is retained in evaluation/outcomes.json."
             fi
           done
-          exit "$failed"
+          for stage in SCAN SBOM; do
+            value="${!stage}"
+            if [[ "$value" != success ]]; then
+              echo "::error::Required evidence stage $stage did not succeed (outcome=$value)."
+              exit 1
+            fi
+          done
+          echo "Complete candidate evaluation evidence collected. A green job does not imply candidate acceptance."
