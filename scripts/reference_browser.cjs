@@ -40,7 +40,9 @@ const signIn = async (page, user, hash = '', expectCallback = true) => {
   // when the destination loaded successfully, so do not couple correctness to a
   // navigation event. Verify the actual loaded URL after the form is present.
   await page.locator('#username').waitFor({state:'visible',timeout:45000});
-  assert.ok(isIdpAuth(new URL(page.url())),`unexpected identity-provider URL ${page.url()}`);
+  const idpPageUrl = new URL(page.url());
+  assert.ok(isIdpAuth(idpPageUrl),
+    `unexpected identity-provider endpoint ${idpPageUrl.origin}${idpPageUrl.pathname}`);
   await page.locator('#username').fill(user);
   await page.locator('#password').fill(accounts[user].password);
   const submitted = page.waitForResponse(isCredentialPost,{timeout:45000});
