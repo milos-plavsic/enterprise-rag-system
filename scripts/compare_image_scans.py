@@ -122,8 +122,8 @@ def main() -> int:
     args = parser.parse_args()
     report = compare(
         strict_json_loads(args.grype.read_bytes()),
-        json.loads(args.trivy.read_bytes()),
-        json.loads(args.identity.read_bytes()),
+        strict_json_loads(args.trivy.read_bytes()),
+        strict_json_loads(args.identity.read_bytes()),
     )
     args.output.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n",
