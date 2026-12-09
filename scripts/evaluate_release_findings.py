@@ -177,7 +177,7 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
             and row["type"] == busybox["type"]
         )
         if exact_sqlite and sqlite_ok:
-            resolved.append({**row, "disposition": "not_affected", "evidence": "sqlite_cli_absent"})
+            resolved.append({**row, "disposition": "not_affected", "evidence": "sqlite_cli_absent_and_runtime_patched"})
         elif exact_openssl:
             resolved.append({
                 **row,
