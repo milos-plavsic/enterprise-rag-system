@@ -16,6 +16,11 @@ from urllib.parse import urlsplit
 import uuid
 from pathlib import Path
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 ROOT = Path(__file__).resolve().parents[1]
 ISSUER = "https://idp:8443"
 AUDIENCE = "compose-smoke"
@@ -50,7 +55,7 @@ def request(url, path, *, method="GET", token=None, body=None, content_type=None
         payload = response.read(2_097_153)
         if len(payload) > 2_097_152:
             raise RuntimeError("smoke response exceeds 2 MiB")
-        return response.status, json.loads(payload) if response.status != 204 else None
+        return response.status, strict_json_loads(payload) if response.status != 204 else None
     finally:
         connection.close()
 
@@ -207,7 +212,7 @@ def main(image: str) -> None:
             # Only the disposable CI database is replaced by this corruption fixture.
             docker("run", "--rm", "--no-deps", "api", "python", "-c",
                    "from pathlib import Path; Path('/var/lib/rag/catalog.sqlite3').write_bytes(b'failed catalog')")
-            recovery_result = json.loads(admin("recover-catalog", "/var/lib/rag/disaster.sqlite3",
+            recovery_result = strict_json_loads(admin("recover-catalog", "/var/lib/rag/disaster.sqlite3",
                                                "--authority", "/fixture/recovery.json",
                                                "--authority-sha256", hashlib.sha256(recovery).hexdigest()))
             assert recovery_result["preserved_failed_catalog"].startswith("/var/lib/rag/.failed-catalog-")
