@@ -119,3 +119,23 @@ jobs:
           name: base-evaluation-${{ matrix.name }}-${{ github.sha }}
           path: evaluation/
           if-no-files-found: error
+      - name: Require every evaluation stage to complete successfully
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for stage in BUILD RUNTIME SMOKE SCAN GATE SBOM; do
+            value="${!stage}"
+            if [[ "$value" != success ]]; then
+              echo "::error::Required evaluation stage $stage did not succeed (outcome=$value)."
+              failed=1
+            fi
+          done
+          exit "$failed"
