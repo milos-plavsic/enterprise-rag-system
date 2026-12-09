@@ -3,9 +3,14 @@ import json
 import sys
 from pathlib import Path
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 
 def main(path: Path) -> int:
-    report = json.loads(path.read_text(encoding="utf-8"))
+    report = strict_json_loads(path.read_bytes())
     matches = report["matches"]
     if not isinstance(matches, list):
         raise ValueError("scanner matches missing")
