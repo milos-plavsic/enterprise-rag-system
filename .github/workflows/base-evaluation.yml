@@ -34,28 +34,28 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Authenticate to Chainguard registry
+      - name: Authenticate to Chainguard registry when credentials are configured
         if: matrix.name == 'chainguard-dev'
         env:
           REGISTRY_USERNAME: ${{ secrets.CHAINGUARD_REGISTRY_USERNAME }}
           REGISTRY_TOKEN: ${{ secrets.CHAINGUARD_REGISTRY_TOKEN }}
         run: |
-          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_TOKEN" || {
-            echo "::error::Chainguard 3.12-dev requires configured registry credentials."
-            exit 1
-          }
-          printf '%s' "$REGISTRY_TOKEN" | docker login cgr.dev --username "$REGISTRY_USERNAME" --password-stdin
-      - name: Authenticate to Docker Hardened Images registry
+          if [[ -n "$REGISTRY_USERNAME" && -n "$REGISTRY_TOKEN" ]]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login cgr.dev --username "$REGISTRY_USERNAME" --password-stdin
+          else
+            echo "::notice::Chainguard credentials are not configured; testing whether this image permits anonymous pull."
+          fi
+      - name: Authenticate to Docker Hardened Images when credentials are configured
         if: matrix.name == 'docker-hardened-dev'
         env:
           REGISTRY_USERNAME: ${{ secrets.DHI_REGISTRY_USERNAME }}
           REGISTRY_TOKEN: ${{ secrets.DHI_REGISTRY_TOKEN }}
         run: |
-          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_TOKEN" || {
-            echo "::error::Docker Hardened Images requires configured registry credentials."
-            exit 1
-          }
-          printf '%s' "$REGISTRY_TOKEN" | docker login dhi.io --username "$REGISTRY_USERNAME" --password-stdin
+          if [[ -n "$REGISTRY_USERNAME" && -n "$REGISTRY_TOKEN" ]]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login dhi.io --username "$REGISTRY_USERNAME" --password-stdin
+          else
+            echo "::notice::Docker Hardened Images credentials are not configured; testing whether this image permits anonymous pull."
+          fi
       - name: Resolve candidate and record build outcome
         id: build
         continue-on-error: true
