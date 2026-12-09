@@ -29,9 +29,12 @@ jobs:
           - name: docker-hardened-dev
             base: dhi.io/python:3.12-debian13-dev
             python_minor: "3.12"
+          # Public Chainguard namespace exposes latest-dev; version-specific
+          # tags require an organization entitlement. Pin the observed Python
+          # minor so an upstream major/minor change fails the evaluation visibly.
           - name: chainguard-dev
-            base: cgr.dev/chainguard/python:3.13-dev
-            python_minor: "3.13"
+            base: cgr.dev/chainguard/python:latest-dev
+            python_minor: "3.15"
     env:
       BASE_TAG: ${{ matrix.base }}
       PYTHON_MINOR: ${{ matrix.python_minor }}
