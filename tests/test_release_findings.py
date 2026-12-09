@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts.evaluate_release_findings import evaluate, release_vex
+from scripts.evaluate_release_findings import evaluate, input_evidence_sha256, release_vex
 
 CONFIG = "sha256:" + "a" * 64
 MANIFEST = "sha256:" + "b" * 64
@@ -115,6 +115,18 @@ def tmatch(ident="CVE-2026-124709", package="libcrypto3",
         "InstalledVersion": version,
         "Severity": severity,
     }
+
+
+def test_decision_receipt_hashes_every_scanner_policy_runtime_identity_and_generator_input():
+    raw = [b"grype", b"trivy", b"runtime", b"policy", b"identity", b"generator"]
+    receipt = input_evidence_sha256(*raw)
+    assert set(receipt) == {
+        "grype_report", "trivy_report", "runtime_evidence",
+        "release_policy", "image_identity", "decision_generator",
+    }
+    assert receipt["grype_report"] == "sha256:" + hashlib.sha256(b"grype").hexdigest()
+    assert receipt["release_policy"] == "sha256:" + hashlib.sha256(b"policy").hexdigest()
+    assert receipt["decision_generator"] == "sha256:" + hashlib.sha256(b"generator").hexdigest()
 
 
 def test_exact_evidence_resolves_both_scanners_as_fixed():
