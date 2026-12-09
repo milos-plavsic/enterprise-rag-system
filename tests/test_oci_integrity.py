@@ -93,6 +93,8 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
                           "architecture": "amd64"}}
         ] * (2 if mutation == "multiple_index_descriptors" else 1),
     })
+    if mutation == "duplicate_index_key":
+        index = index.replace(b'"schemaVersion":2', b'"schemaVersion":2,"schemaVersion":2', 1)
     archive_layer_name = (
         "blobs/sha256/../../bad"
         if mutation == "unsafe_layer_name"
@@ -147,6 +149,7 @@ def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
     "wrong_config_media_type",
     "wrong_index_media_type",
     "wrong_index_os",
+    "duplicate_index_key",
 ])
 def test_every_image_content_or_identity_tamper_fails_closed(tmp_path, mutation):
     path, _ = candidate(tmp_path, mutation=mutation)
