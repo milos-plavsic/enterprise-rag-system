@@ -11,6 +11,11 @@ import json
 import re
 from pathlib import Path
 
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
 BLOCKING = {"high", "critical", "unknown"}
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -308,7 +313,7 @@ def main() -> int:
     policy_raw = args.policy.read_bytes()
     identity_raw = args.identity.read_bytes()
     generator_raw = Path(__file__).read_bytes()
-    grype = json.loads(grype_raw)
+    grype = strict_json_loads(grype_raw)
     trivy = json.loads(trivy_raw)
     evidence = json.loads(runtime_raw)
     policy = json.loads(policy_raw)
