@@ -208,7 +208,9 @@ jobs:
             SHA256SUMS
           if-no-files-found: error
   attest:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Scheduled and manually dispatched default-branch builds are production
+    # candidates too; never leave their packaged artifacts without provenance.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: image
     runs-on: ubuntu-latest
     permissions:
@@ -228,3 +230,36 @@ jobs:
       - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
         with:
           subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json, rag.cdx.json, rag-build-metadata.json, rag-image-identity.json, rag-grype.json, rag-trivy.json, rag-scan-comparison.json, rag-investigation.openvex.json, rag-openssl-evidence.json, rag-release-decisions.json, rag-release.openvex.json, security/openssl-3.5.10-r0-fixed.json, SHA256SUMS
+      - name: Verify provenance subjects and source identity cryptographically
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected_cert_identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/production.yml@${GITHUB_REF}"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.strict_json import loads
+          receipt = loads(Path("rag-image-identity.json").read_bytes())
+          repository = os.environ["GITHUB_REPOSITORY"]
+          commit = os.environ["GITHUB_SHA"]
+          assert receipt.get("source_repository") == f"https://github.com/{repository}"
+          assert receipt.get("image_reference") == f"rag-candidate:{commit}"
+          assert Path("rag-image.id").read_text(encoding="utf-8").strip() == receipt.get("config_digest")
+          for field in ("archive_sha256", "config_digest", "manifest_digest"):
+              value = receipt.get(field)
+              assert isinstance(value, str) and value.startswith("sha256:") and len(value) == 71
+          PY
+          for subject in \
+            rag-image.tar.gz rag-image.id rag.spdx.json rag.cdx.json \
+            rag-build-metadata.json rag-image-identity.json rag-grype.json rag-trivy.json \
+            rag-scan-comparison.json rag-investigation.openvex.json rag-openssl-evidence.json \
+            rag-release-decisions.json rag-release.openvex.json \
+            security/openssl-3.5.10-r0-fixed.json SHA256SUMS; do
+            echo "Verifying signed provenance for $subject"
+            gh attestation verify "$subject" \
+              --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "$expected_cert_identity" \
+              --source-digest "$GITHUB_SHA" \
+              --predicate-type "https://slsa.dev/provenance/v1"
+          done
