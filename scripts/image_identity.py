@@ -137,9 +137,8 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
             raise ValueError("invalid Buildx descriptor")
         descriptor_digest = _optional_digest(
             descriptor.get("digest"), "Buildx descriptor digest")
-        if (descriptor_digest is not None and build_manifest is not None
-                and descriptor_digest != build_manifest):
-            raise ValueError("Buildx descriptor and manifest digests differ")
+        if descriptor_digest is not None and descriptor_digest != canonical_manifest:
+            raise ValueError("Buildx descriptor differs from archived OCI manifest")
         annotations = descriptor.get("annotations")
         if annotations is not None and not isinstance(annotations, dict):
             raise ValueError("invalid Buildx descriptor annotations")
