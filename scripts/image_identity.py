@@ -13,11 +13,14 @@ import hashlib
 import json
 import re
 import tarfile
+import tempfile
 
 if __package__:
     from .oci_integrity import verify_oci_archive
+    from .strict_json import loads as strict_json_loads
 else:
     from oci_integrity import verify_oci_archive
+    from strict_json import loads as strict_json_loads
 from pathlib import Path, PurePosixPath
 
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
@@ -59,52 +62,59 @@ def _read_member(archive: tarfile.TarFile, name: str, maximum: int) -> bytes:
 
 
 def archive_identity(path: Path, expected_ref: str) -> dict:
+    # Hash and inspect one private snapshot. Reopening the source path after
+    # hashing would permit a replacement between the two operations.
     archive_hash = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            archive_hash.update(block)
-
     try:
-        archive = tarfile.open(path, mode="r:")
-    except (tarfile.TarError, OSError) as exc:
-        raise ValueError("invalid Docker image archive") from exc
-    with archive:
-        member_names = [member.name for member in archive.getmembers()]
-        if len(member_names) != len(set(member_names)):
-            raise ValueError("duplicate Docker archive member names")
-        manifest_raw = _read_member(archive, "manifest.json", MAX_MANIFEST_BYTES)
-        try:
-            entries = json.loads(manifest_raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError("invalid Docker archive manifest") from exc
-        if not isinstance(entries, list):
-            raise ValueError("invalid Docker archive manifest")
-        matches = [
-            entry for entry in entries
-            if isinstance(entry, dict)
-            and expected_ref in (entry.get("RepoTags") or [])
-        ]
-        if len(matches) != 1:
-            raise ValueError("Docker archive does not contain exactly the expected image")
-        config_name = matches[0].get("Config")
-        if not isinstance(config_name, str):
-            raise ValueError("Docker archive config missing")
-        config_raw = _read_member(archive, config_name, MAX_CONFIG_BYTES)
-        config_digest = "sha256:" + hashlib.sha256(config_raw).hexdigest()
-        basename = PurePosixPath(config_name).name
-        if basename.endswith(".json"):
-            basename = basename[:-5]
-        if HEX.fullmatch(basename) and config_digest != "sha256:" + basename:
-            raise ValueError("Docker archive config filename and bytes disagree")
-        try:
-            config = json.loads(config_raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError("invalid Docker image config JSON") from exc
-        if not isinstance(config, dict) or "rootfs" not in config:
-            raise ValueError("Docker image config incomplete")
-        canonical_manifest, verified_layer_count = verify_oci_archive(
-            archive, matches[0], config_raw
-        )
+        with path.open("rb") as source, tempfile.TemporaryFile(mode="w+b") as snapshot:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                archive_hash.update(block)
+                snapshot.write(block)
+            snapshot.flush()
+            snapshot.seek(0)
+            try:
+                archive = tarfile.open(fileobj=snapshot, mode="r:")
+            except (tarfile.TarError, OSError) as exc:
+                raise ValueError("invalid Docker image archive") from exc
+            with archive:
+                member_names = [member.name for member in archive.getmembers()]
+                if len(member_names) != len(set(member_names)):
+                    raise ValueError("duplicate Docker archive member names")
+                manifest_raw = _read_member(archive, "manifest.json", MAX_MANIFEST_BYTES)
+                try:
+                    entries = strict_json_loads(manifest_raw)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError("invalid Docker archive manifest") from exc
+                if not isinstance(entries, list):
+                    raise ValueError("invalid Docker archive manifest")
+                matches = [
+                    entry for entry in entries
+                    if isinstance(entry, dict)
+                    and expected_ref in (entry.get("RepoTags") or [])
+                ]
+                if len(matches) != 1:
+                    raise ValueError("Docker archive does not contain exactly the expected image")
+                config_name = matches[0].get("Config")
+                if not isinstance(config_name, str):
+                    raise ValueError("Docker archive config missing")
+                config_raw = _read_member(archive, config_name, MAX_CONFIG_BYTES)
+                config_digest = "sha256:" + hashlib.sha256(config_raw).hexdigest()
+                basename = PurePosixPath(config_name).name
+                if basename.endswith(".json"):
+                    basename = basename[:-5]
+                if HEX.fullmatch(basename) and config_digest != "sha256:" + basename:
+                    raise ValueError("Docker archive config filename and bytes disagree")
+                try:
+                    config = strict_json_loads(config_raw)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError("invalid Docker image config JSON") from exc
+                if not isinstance(config, dict) or "rootfs" not in config:
+                    raise ValueError("Docker image config incomplete")
+                canonical_manifest, verified_layer_count = verify_oci_archive(
+                    archive, matches[0], config_raw
+                )
+    except OSError as exc:
+        raise ValueError("cannot read Docker image archive") from exc
 
     return {
         "archive_sha256": "sha256:" + archive_hash.hexdigest(),
@@ -165,7 +175,7 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
         raise ValueError("Grype manifest bytes missing")
     try:
         manifest_bytes = base64.b64decode(encoded, validate=True)
-        manifest = json.loads(manifest_bytes)
+        manifest = strict_json_loads(manifest_bytes)
     except (ValueError, json.JSONDecodeError) as exc:
         raise ValueError("invalid Grype manifest payload") from exc
     actual_manifest = "sha256:" + hashlib.sha256(manifest_bytes).hexdigest()
@@ -234,8 +244,8 @@ def main() -> None:
     args = parser.parse_args()
     archive_receipt = archive_identity(args.image_archive, args.image_reference)
     receipt = identity(
-        json.loads(args.build_metadata.read_bytes()),
-        json.loads(args.grype_report.read_bytes()),
+        strict_json_loads(args.build_metadata.read_bytes()),
+        strict_json_loads(args.grype_report.read_bytes()),
         args.image_reference,
         archive_receipt,
     )
