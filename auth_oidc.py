@@ -8,7 +8,7 @@ import os
 from urllib.parse import urlparse
 from urllib.request import build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler
 from urllib.error import HTTPError
-from scripts.strict_json import loads as strict_json_loads
+from strict_json import loads as strict_json_loads
 from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
 import jwt
 from jwt import PyJWKClient

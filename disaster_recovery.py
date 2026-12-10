@@ -10,7 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from document_source import KEY, sync
-from scripts.strict_json import loads as strict_json_loads
+from strict_json import loads as strict_json_loads
 from production_runtime import deployment_lock
 from production_store import ProductionStore, ROLES, validate_subject
 from rag_service import MAX_DOCUMENTS

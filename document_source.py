@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from production_store import ProductionStore, ROLES
-from scripts.strict_json import loads as strict_json_loads
+from strict_json import loads as strict_json_loads
 from rag_service import InvalidDocument, MAX_CHUNKS, MAX_DOCUMENTS, MAX_UPLOAD_BYTES, chunk_text, extract_pages
 
 KEY = re.compile(r"[a-z][a-z0-9-]{0,62}")

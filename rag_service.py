@@ -26,7 +26,7 @@ from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHand
 from urllib.error import HTTPError
 
 from rank_bm25 import BM25Okapi
-from scripts.strict_json import loads as strict_json_loads
+from strict_json import loads as strict_json_loads
 
 from pdf_transport import parse_pdf
 from pdf_worker import MAX_BYTES as MAX_UPLOAD_BYTES, MAX_CHARS as MAX_EXTRACTED_CHARS
