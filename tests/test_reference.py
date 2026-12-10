@@ -157,6 +157,7 @@ def test_source_manifest_rejects_duplicate_nested_role_keys(lab):
     manifest = source / "manifest.json"
     raw = manifest.read_bytes()
     assert b'"roles":' in raw
+    manifest.chmod(0o600)
     manifest.write_bytes(raw.replace(b'"roles":', b'"roles":[],"roles":', 1))
     with pytest.raises(ValueError, match="duplicate JSON object key"):
         sync(db, source)
