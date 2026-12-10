@@ -16,10 +16,10 @@ import tarfile
 import tempfile
 
 if __package__:
-    from .oci_integrity import verify_oci_archive
+    from .oci_integrity import MAX_ARCHIVE_BYTES, verify_oci_archive
     from .strict_json import loads as strict_json_loads
 else:
-    from oci_integrity import verify_oci_archive
+    from oci_integrity import MAX_ARCHIVE_BYTES, verify_oci_archive
     from strict_json import loads as strict_json_loads
 from pathlib import Path, PurePosixPath
 
@@ -67,7 +67,11 @@ def archive_identity(path: Path, expected_ref: str) -> dict:
     archive_hash = hashlib.sha256()
     try:
         with path.open("rb") as source, tempfile.TemporaryFile(mode="w+b") as snapshot:
+            archive_size = 0
             for block in iter(lambda: source.read(1024 * 1024), b""):
+                archive_size += len(block)
+                if archive_size > MAX_ARCHIVE_BYTES:
+                    raise ValueError("Docker archive exceeds total size safety limit")
                 archive_hash.update(block)
                 snapshot.write(block)
             snapshot.flush()

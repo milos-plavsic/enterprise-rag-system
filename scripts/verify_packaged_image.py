@@ -5,8 +5,10 @@ import gzip
 import hashlib
 from pathlib import Path
 if __package__:
+    from .oci_integrity import MAX_ARCHIVE_BYTES
     from .strict_json import loads as strict_json_loads
 else:
+    from oci_integrity import MAX_ARCHIVE_BYTES
     from strict_json import loads as strict_json_loads
 DIGEST_PREFIX = "sha256:"
 
@@ -20,9 +22,13 @@ def verify_packaged_image(package: Path, identity_path: Path) -> str:
             or any(char not in "0123456789abcdef" for char in expected[len(DIGEST_PREFIX):])):
         raise ValueError("image identity receipt has an invalid archive_sha256")
     actual = hashlib.sha256()
+    expanded_size = 0
     try:
         with gzip.open(package, "rb") as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b""):
+                expanded_size += len(block)
+                if expanded_size > MAX_ARCHIVE_BYTES:
+                    raise ValueError("packaged image expanded archive exceeds safety limit")
                 actual.update(block)
     except (OSError, EOFError) as exc:
         raise ValueError("packaged image is not a valid gzip archive") from exc

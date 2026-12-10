@@ -19,6 +19,9 @@ MAX_MANIFEST_BYTES = 1_048_576
 MAX_LAYER_COUNT = 128
 MAX_LAYER_BYTES = 1 << 30
 MAX_EXPANDED_BYTES = 1 << 32
+MAX_ARCHIVE_BYTES = 8 << 30
+MAX_TOTAL_COMPRESSED_BYTES = 4 << 30
+MAX_TOTAL_EXPANDED_BYTES = 8 << 30
 COMPRESSED = {
     "application/vnd.docker.image.rootfs.diff.tar.gzip",
     "application/vnd.oci.image.layer.v1.tar+gzip",
@@ -139,6 +142,8 @@ def verify_oci_archive(
         or len(layers) > MAX_LAYER_COUNT
     ):
         raise ValueError("OCI image layer count does not match rootfs diff IDs")
+    total_compressed_size = 0
+    total_expanded_size = 0
     for idx, (layer, archive_name, diff_id) in enumerate(
         zip(layers, archive_layers, diff_ids)
     ):
@@ -162,6 +167,9 @@ def verify_oci_archive(
             or not 0 < member.size <= MAX_LAYER_BYTES
         ):
             raise ValueError("OCI image layer size mismatch")
+        total_compressed_size += member.size
+        if total_compressed_size > MAX_TOTAL_COMPRESSED_BYTES:
+            raise ValueError("aggregate compressed OCI layers exceed safety limit")
         content_hash = hashlib.sha256()
         expanded_hash = hashlib.sha256()
         expanded_size = 0
@@ -179,14 +187,21 @@ def verify_oci_archive(
                     data = block
                 else:
                     try:
-                        data = decoder.decompress(
-                            block, MAX_EXPANDED_BYTES - expanded_size + 1
+                        output_limit = min(
+                            MAX_EXPANDED_BYTES - expanded_size + 1,
+                            MAX_TOTAL_EXPANDED_BYTES - total_expanded_size + 1,
                         )
+                        data = decoder.decompress(block, output_limit)
                     except zlib.error as exc:
                         raise ValueError("invalid compressed OCI layer") from exc
                 expanded_size += len(data)
+                total_expanded_size += len(data)
                 if expanded_size > MAX_EXPANDED_BYTES:
                     raise ValueError("expanded OCI layer exceeds safety limit")
+                if total_expanded_size > MAX_TOTAL_EXPANDED_BYTES:
+                    raise ValueError("aggregate expanded OCI layers exceed safety limit")
+                if decoder is not None and decoder.unconsumed_tail:
+                    raise ValueError("OCI gzip output exceeds aggregate safety limit")
                 expanded_hash.update(data)
         if decoder is not None:
             try:
@@ -194,8 +209,10 @@ def verify_oci_archive(
             except zlib.error as exc:
                 raise ValueError("invalid OCI layer gzip trailer") from exc
             expanded_size += len(trailer)
+            total_expanded_size += len(trailer)
             if (
                 expanded_size > MAX_EXPANDED_BYTES
+                or total_expanded_size > MAX_TOTAL_EXPANDED_BYTES
                 or not decoder.eof
                 or decoder.unused_data
                 or decoder.unconsumed_tail

@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import json
 import pytest
+import scripts.verify_packaged_image as packaged_image
 from scripts.verify_packaged_image import verify_packaged_image
 
 def digest(data):
@@ -70,4 +71,16 @@ def test_invalid_archive_digest_receipt_is_rejected(tmp_path, invalid_digest):
     receipt = tmp_path / "identity.json"
     receipt.write_text(json.dumps({"archive_sha256": invalid_digest}), encoding="utf-8")
     with pytest.raises(ValueError, match="invalid archive_sha256"):
+        verify_packaged_image(package, receipt)
+
+
+def test_packaged_image_rejects_aggregate_decompressed_size_over_limit(tmp_path, monkeypatch):
+    raw = b"archive payload larger than the configured test budget"
+    package = tmp_path / "image.tar.gz"
+    with gzip.open(package, "wb") as stream:
+        stream.write(raw)
+    receipt = tmp_path / "identity.json"
+    receipt.write_text(json.dumps({"archive_sha256": digest(raw)}), encoding="utf-8")
+    monkeypatch.setattr(packaged_image, "MAX_ARCHIVE_BYTES", 4)
+    with pytest.raises(ValueError, match="expanded archive exceeds safety limit"):
         verify_packaged_image(package, receipt)

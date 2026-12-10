@@ -6,6 +6,7 @@ import tarfile
 
 import pytest
 
+import scripts.image_identity as image_identity
 from scripts.image_identity import archive_identity, identity
 from scripts.strict_json import loads as strict_json_loads
 
@@ -263,3 +264,9 @@ def test_archive_inspection_uses_the_same_private_snapshot_that_was_hashed(tmp_p
     assert observed["fileobj"] is not None
     assert receipt["archive_sha256"] == "sha256:" + hashlib.sha256(original_bytes).hexdigest()
     assert receipt["config_digest"] == CONFIG
+
+
+def test_archive_identity_enforces_total_archive_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(image_identity, "MAX_ARCHIVE_BYTES", 1)
+    with pytest.raises(ValueError, match="total size safety limit"):
+        archive_identity(docker_archive(tmp_path), REF)

@@ -8,6 +8,7 @@ import tarfile
 
 import pytest
 
+import scripts.oci_integrity as oci_integrity
 from scripts.image_identity import archive_identity
 
 TAG = "rag-candidate:review"
@@ -188,4 +189,18 @@ def test_archive_rejects_missing_oci_index(tmp_path):
         for name, content in members:
             member(rewritten, name, content)
     with pytest.raises(ValueError, match="index"):
+        archive_identity(path, TAG)
+
+
+def test_oci_rejects_aggregate_compressed_layer_budget_exceeded(tmp_path, monkeypatch):
+    path, _ = candidate(tmp_path)
+    monkeypatch.setattr(oci_integrity, "MAX_TOTAL_COMPRESSED_BYTES", 1)
+    with pytest.raises(ValueError, match="aggregate compressed OCI layers"):
+        archive_identity(path, TAG)
+
+
+def test_oci_rejects_aggregate_expanded_layer_budget_exceeded(tmp_path, monkeypatch):
+    path, _ = candidate(tmp_path)
+    monkeypatch.setattr(oci_integrity, "MAX_TOTAL_EXPANDED_BYTES", 1)
+    with pytest.raises(ValueError, match="aggregate expanded OCI layers"):
         archive_identity(path, TAG)
