@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import sqlite3
 import uuid
@@ -10,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from production_store import ProductionStore, ROLES
+from scripts.strict_json import loads as strict_json_loads
 from rag_service import InvalidDocument, MAX_CHUNKS, MAX_DOCUMENTS, MAX_UPLOAD_BYTES, chunk_text, extract_pages
 
 KEY = re.compile(r"[a-z][a-z0-9-]{0,62}")
@@ -44,7 +44,7 @@ def sync(store: ProductionStore, root: Path, *, parser_socket: str | None = None
     raw = _bytes(root / "manifest.json", MANIFEST_LIMIT)
     if recovery_manifest_sha256 is not None and hashlib.sha256(raw).hexdigest() != recovery_manifest_sha256:
         raise ValueError("authoritative source manifest digest mismatch")
-    manifest = json.loads(raw)
+    manifest = strict_json_loads(raw)
     if not isinstance(manifest, dict) or set(manifest) != {"release", "documents"}:
         raise ValueError("invalid source manifest")
     release, entries = manifest["release"], manifest["documents"]

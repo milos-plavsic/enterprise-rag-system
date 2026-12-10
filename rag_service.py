@@ -26,6 +26,7 @@ from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHand
 from urllib.error import HTTPError
 
 from rank_bm25 import BM25Okapi
+from scripts.strict_json import loads as strict_json_loads
 
 from pdf_transport import parse_pdf
 from pdf_worker import MAX_BYTES as MAX_UPLOAD_BYTES, MAX_CHARS as MAX_EXTRACTED_CHARS
@@ -91,8 +92,8 @@ class TokenAuthenticator:
         if not raw:
             raise RuntimeError("RAG_API_TOKENS_JSON must be configured; refusing unauthenticated startup")
         try:
-            values = json.loads(raw)
-        except json.JSONDecodeError as exc:
+            values = strict_json_loads(raw)
+        except ValueError as exc:
             raise RuntimeError("invalid token configuration") from exc
         if not isinstance(values, dict) or not values:
             raise RuntimeError("non-empty token mapping required")
@@ -295,7 +296,7 @@ class EnterpriseRAG:
         policy_file = self.data_dir / "rbac.json"
         if not policy_file.is_file():
             raise RuntimeError("role policy missing; run python synthetic_data.py")
-        self.policy = json.loads(policy_file.read_text("utf-8"))
+        self.policy = strict_json_loads(policy_file.read_text("utf-8"))
         roles = self.policy.get("roles", {})
         if set(roles) != {"analyst", "manager", "auditor"}:
             raise RuntimeError("unknown or missing roles in policy")

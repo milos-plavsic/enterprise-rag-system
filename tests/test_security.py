@@ -265,3 +265,19 @@ def test_internal_failure_detail_is_never_returned_to_client(client,monkeypatch)
         files={"file":("test.txt",b"valid document content","text/plain")})
     assert upload.status_code==400
     assert "SECRET" not in upload.text
+
+
+def test_duplicate_token_identity_properties_are_rejected():
+    token = "T" * 32
+    config = '{"' + token + '":{"subject":"alice","subject":"mallory","role":"manager"}}'
+    with pytest.raises(RuntimeError, match="invalid token configuration"):
+        TokenAuthenticator(config)
+
+
+def test_duplicate_rbac_role_mapping_is_rejected(environment):
+    policy = environment / "rbac.json"
+    raw = policy.read_text(encoding="utf-8")
+    assert '"roles":' in raw
+    policy.write_text(raw.replace('"roles":', '"roles":{},"roles":', 1), encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        EnterpriseRAG(environment)
