@@ -1,0 +1,73 @@
+"""Regression tests for base-image runtime probe dispatch and required-check parity."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "base-evaluation.yml"
+POLICY = ROOT / "security" / "main-branch-protection.json"
+
+EXPECTED_PACKAGE_MANAGERS = {
+    "alpine-current": "apk",
+    "debian-bookworm": "dpkg",
+    "debian-trixie": "dpkg",
+    "docker-hardened-dev": "dpkg",
+    "docker-hardened-alpine": "apk",
+    "chainguard-dev": "apk",
+}
+
+
+def _matrix_candidates(workflow: str) -> dict[str, str]:
+    entries = re.findall(
+        r"(?ms)^\\s{10}- name: ([a-z0-9-]+)\\n"
+        r"(.*?)(?=^\\s{10}- name: |^    env:)",
+        workflow,
+    )
+    candidates: dict[str, str] = {}
+    for name, block in entries:
+        match = re.search(r"(?m)^\\s{12}package_manager: (apk|dpkg)\\s*$", block)
+        assert match is not None, f"{name} must declare its package_manager explicitly"
+        candidates[name] = match.group(1)
+    return candidates
+
+
+def test_every_matrix_candidate_declares_the_correct_package_manager() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert _matrix_candidates(workflow) == EXPECTED_PACKAGE_MANAGERS
+
+
+def test_runtime_probe_dispatches_only_on_explicit_package_manager() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    runtime_step = workflow.split("id: runtime", 1)[1].split(
+        "- name: Exercise identical deployment smoke", 1
+    )[0]
+
+    assert 'PACKAGE_MANAGER: ${{ matrix.package_manager }}' in workflow
+    assert 'case "$PACKAGE_MANAGER" in' in runtime_step
+    assert re.search(r"(?m)^\\s+apk\\)", runtime_step)
+    assert re.search(r"(?m)^\\s+dpkg\\)", runtime_step)
+    assert re.search(r"(?m)^\\s+\\*\\)", runtime_step)
+    assert 'Unsupported package manager' in runtime_step
+    assert 'RUNTIME_BASE_TAG' not in runtime_step, (
+        "Runtime package-manager selection must not depend on image-tag substrings."
+    )
+
+
+def test_all_six_matrix_candidates_are_required_by_branch_protection() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    candidates = _matrix_candidates(workflow)
+    required = {
+        item["context"]
+        for item in policy["required_status_checks"]["checks"]
+        if item["context"].startswith("Evaluate ")
+    }
+
+    assert set(candidates) == set(EXPECTED_PACKAGE_MANAGERS)
+    assert required == {f"Evaluate {name}" for name in candidates}
+    for check in policy["required_status_checks"]["checks"]:
+        if check["context"].startswith("Evaluate "):
+            assert check["app_id"] == 15368
