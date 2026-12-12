@@ -24,7 +24,6 @@ COPY identity_policy.py disaster_recovery.py document_source.py reference_rankin
 # forky libsqlite3-0 binary package at the minimum accepted 3.54.1 release.
 # apt authenticates the signed repository metadata and verifies the package
 # hash. The sqlite3 CLI is deliberately not installed.
-COPY --from=runtime-base /var/lib/dpkg/status /tmp/runtime-dpkg-status
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     printf '%s\n' 'deb [arch=amd64] https://deb.debian.org/debian forky main' > /etc/apt/sources.list.d/sqlite-forky.list; \
@@ -35,8 +34,31 @@ RUN set -eux; \
     dpkg-deb -x /tmp/libsqlite3-0_3.54.1-2_amd64.deb /opt/sqlite; \
     dpkg-deb -e /tmp/libsqlite3-0_3.54.1-2_amd64.deb /opt/sqlite-control; \
     test -e /opt/sqlite/usr/lib/x86_64-linux-gnu/libsqlite3.so.0; \
-    python -c "from pathlib import Path; import re; status=Path('/tmp/runtime-dpkg-status').read_text(); records=[r for r in status.strip().split('\\n\\n') if not re.search(r'(?m)^Package: libsqlite3-0$', r)]; control=Path('/opt/sqlite-control/control').read_text(); control=re.sub(r'(?m)^Package: libsqlite3-0$', 'Package: libsqlite3-0\\nStatus: install ok installed', control, count=1); assert control.startswith('Package: libsqlite3-0\\nStatus: install ok installed\\n'); Path('/opt/final-dpkg-status').write_text('\\n\\n'.join(records+[control])+'\\n')"; \
-    rm -rf /var/lib/apt/lists/* /tmp/libsqlite3-0_3.54.1-2_amd64.deb /tmp/runtime-dpkg-status
+    mkdir -p /opt/final-status.d; \
+    python -c "from pathlib import Path; import re; control=Path('/opt/sqlite-control/control').read_text(); control=re.sub(r'(?m)^Package: libsqlite3-0
+
+RUN install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
+
+FROM ${RUNTIME_BASE} AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production \
+    VIRTUAL_ENV=/opt/venv PATH="/opt/venv/bin:${PATH}"
+WORKDIR /app
+COPY --from=build /opt/sqlite/usr/lib/x86_64-linux-gnu/ /usr/lib/x86_64-linux-gnu/
+COPY --from=build /opt/sqlite/usr/share/doc/libsqlite3-0/ /usr/share/doc/libsqlite3-0/
+COPY --from=build /opt/sqlite-package-evidence.txt /usr/share/doc/libsqlite3-0/dhi-package-evidence.txt
+COPY --from=build /opt/final-status.d/libsqlite3-0 /var/lib/dpkg/status.d/libsqlite3-0
+COPY --from=build /opt/venv /opt/venv
+COPY --from=build --chown=10001:10001 /app /app
+COPY --from=build --chown=10001:10001 /runtime/var/lib/rag /var/lib/rag
+COPY --from=build --chown=10001:10001 /runtime/run/rag-parser /run/rag-parser
+USER 10001:10001
+EXPOSE 8000
+ENTRYPOINT []
+CMD ["python","-m","uvicorn","app.api:app","--host","0.0.0.0","--port","8000","--workers","1","--http","h11","--lifespan","on","--no-proxy-headers","--no-access-log","--limit-concurrency","32","--timeout-keep-alive","5","--timeout-graceful-shutdown","20"]
+, 'Package: libsqlite3-0\\nStatus: install ok installed', control, count=1); assert control.startswith('Package: libsqlite3-0\\nStatus: install ok installed\\n'); Path('/opt/final-status.d/libsqlite3-0').write_text(control)"; \
+    printf '%s\\n' 'repository=https://deb.debian.org/debian suite=forky component=main' 'package=libsqlite3-0' 'version=3.54.1-2' > /opt/sqlite-package-evidence.txt; \
+    sha256sum /tmp/libsqlite3-0_3.54.1-2_amd64.deb | awk '{print $1}' >> /opt/sqlite-package-evidence.txt; \
+    rm -rf /var/lib/apt/lists/* /tmp/libsqlite3-0_3.54.1-2_amd64.deb
 
 RUN install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
 
