@@ -29,6 +29,12 @@ jobs:
           - name: docker-hardened-dev
             base: dhi.io/python:3.12-debian13-dev
             runtime_base: dhi.io/python:3.12-debian13
+            dockerfile: Dockerfile.dhi-candidate
+            python_minor: "3.12"
+          - name: docker-hardened-alpine
+            base: dhi.io/python:3.12.16-alpine3.24-dev
+            runtime_base: dhi.io/python:3.12.16-alpine3.24
+            dockerfile: Dockerfile.dhi-alpine-candidate
             python_minor: "3.12"
           # Public Chainguard namespace exposes latest-dev; version-specific
           # tags require an organization entitlement. Pin the observed Python
@@ -40,6 +46,7 @@ jobs:
       BASE_TAG: ${{ matrix.base }}
       RUNTIME_BASE_TAG: ${{ matrix.runtime_base || '' }}
       PYTHON_MINOR: ${{ matrix.python_minor }}
+      CANDIDATE_DOCKERFILE: ${{ matrix.dockerfile || 'Dockerfile.candidate' }}
       CANDIDATE: rag-evaluation:${{ matrix.name }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -57,7 +64,7 @@ jobs:
             echo "::notice::Chainguard credentials are not configured; testing whether this image permits anonymous pull."
           fi
       - name: Authenticate to Docker Hardened Images when credentials are configured
-        if: matrix.name == 'docker-hardened-dev'
+        if: startsWith(matrix.name, 'docker-hardened')
         env:
           REGISTRY_USERNAME: ${{ secrets.DHI_REGISTRY_USERNAME }}
           REGISTRY_TOKEN: ${{ secrets.DHI_REGISTRY_TOKEN }}
@@ -89,7 +96,7 @@ jobs:
             runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
             [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
             printf 'build=%s\\nruntime=%s\\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
-            docker build --platform linux/amd64 --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.dhi-candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker build --platform linux/amd64 --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           else
             docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
             base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
@@ -104,7 +111,11 @@ jobs:
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
-          docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; record=Path("/var/lib/dpkg/status.d/libsqlite3-0").read_text(); package_version=next(line.split(": ",1)[1] for line in record.splitlines() if line.startswith("Version:")); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version=="3.54.1-2"; assert "3.46.1" not in record; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+          if [[ "$RUNTIME_BASE_TAG" == *alpine* ]]; then
+            docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python3 "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\\n\\n"); sqlite_lib=next(r for r in records if r.startswith("P:sqlite-libs\\n")); cli_present=any(r.startswith("P:sqlite\\n") for r in records); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=next(line[2:] for line in sqlite_lib.splitlines() if line.startswith("V:")),openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),sqlite_cli_package=cli_present))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert "V:3.54.1-r0" in sqlite_lib; assert not cli_present; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+          else
+            docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; record=Path("/var/lib/dpkg/status.d/libsqlite3-0").read_text(); package_version=next(line.split(": ",1)[1] for line in record.splitlines() if line.startswith("Version:")); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version=="3.54.1-2"; assert "3.46.1" not in record; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+          fi
       - name: Exercise identical deployment smoke
         id: smoke
         if: steps.build.outcome == 'success'
