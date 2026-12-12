@@ -55,6 +55,7 @@ COPY --from=build /opt/sqlite-package-evidence.txt /usr/share/doc/libsqlite3-0/d
 COPY --from=build /opt/final-dpkg-status /var/lib/dpkg/status
 COPY --from=build /opt/final-status.d/libsqlite3-0 /var/lib/dpkg/status.d/libsqlite3-0
 COPY --from=build /opt/final-info/ /tmp/final-info/
+USER 0:0
 RUN ["python","-c","from pathlib import Path; info=Path('/var/lib/dpkg/info'); info.mkdir(parents=True,exist_ok=True); final=Path('/tmp/final-info'); new={p.name for p in final.iterdir() if p.is_file()}; [p.unlink() for p in info.glob('libsqlite3-0.*') if p.name not in new and (p.is_file() or p.is_symlink())]; [info.joinpath(p.name).write_bytes(p.read_bytes()) for p in final.iterdir() if p.is_file()]"]
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build --chown=10001:10001 /app /app
