@@ -22,11 +22,23 @@ def main(path: Path) -> int:
             raise ValueError("unrecognized scanner severity")
         if severity not in {"high", "critical", "unknown"}:
             continue
-        # Advisory concerns the CLI's .recover implementation, not libsqlite3.
-        # CI separately proves this image has no CLI and uses the patched runtime.
-        if (vulnerability["id"], package["name"], package["version"], package["type"]) == (
-                "CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk"):
+        # These are exact package/version dispositions, not general CVE waivers.
+        # SQLite upstream records 119373/119374/119379 fixed in 3.54.0 and
+        # 119586 as a CLI-only issue, not a defect in the core library:
+        # https://www.sqlite.org/cves.html
+        package_key = (vulnerability["id"], package["name"], package["version"], package["type"])
+        if package_key == ("CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk"):
             print("CVE-2026-119586: not affected (SQLite CLI absent; see docs/PRODUCTION.md).")
+            continue
+        if package_key == ("CVE-2026-119586", "libsqlite3-0", "3.54.1-2", "deb"):
+            print("CVE-2026-119586: not affected (libsqlite3-0 is the core library; CLI absent).")
+            continue
+        if package_key in {
+            ("CVE-2026-119373", "libsqlite3-0", "3.54.1-2", "deb"),
+            ("CVE-2026-119374", "libsqlite3-0", "3.54.1-2", "deb"),
+            ("CVE-2026-119379", "libsqlite3-0", "3.54.1-2", "deb"),
+        }:
+            print(f"{vulnerability['id']}: fixed upstream in SQLite 3.54.0; exact libsqlite3-0 3.54.1-2 package.")
             continue
         fix = vulnerability["fix"]
         print(json.dumps({"severity": severity, "id": vulnerability["id"], "package": package["name"],
