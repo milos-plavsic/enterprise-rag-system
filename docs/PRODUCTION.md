@@ -24,6 +24,12 @@ The application requires both the signed IdP role and the locally granted role. 
 
 Uploaded documents are manager-only and private to the authenticated uploader, not shared across managers. An operator can publish reviewed documents to named roles, change the roles with `document-roles ID --role ROLE`, clear them by omitting `--role`, or remove the document with `delete ID`. Managers can delete only their own uploads. SQLite transactions persist the text chunks, document source ID and content hash together. Raw files are not retained or served. This does not make old snapshots or WAL history instantly disappear. Define deletion handling for encrypted backups and retention tiers, and reconcile deleted documents before any restored copy is brought online. The DB's policy history includes identifiers and is sensitive.
 
+## SQLite runtime and scanner dispositions
+
+The runtime requires SQLite 3.54.1 or newer through Python's `sqlite3` module. The standalone `sqlite3` CLI is not required and must not be shipped. Runtime probes verify the loaded SQLite version and that `sqlite3` is not on `PATH`.
+
+Upstream SQLite identifies CVE-2026-119586 as a command-line `.recover` issue, not a defect in the core library. The scanner therefore has exact not-affected dispositions for `sqlite-libs` 3.54.1-r0 and 3.54.1-r2 (Alpine), and `libsqlite3-0` 3.54.1-2 (Debian). The separate `sqlite`/`sqlite3` CLI package remains blocking. CVE-2026-119373, CVE-2026-119374, and CVE-2026-119379 are dispositioned only for the exact Debian `libsqlite3-0` 3.54.1-2 package because upstream records them fixed in SQLite 3.54.0. These are package/version-specific dispositions, not general CVE suppressions; review them again whenever the package or version changes. Source: https://www.sqlite.org/cves.html.
+
 ## Upgrade notes
 
 Catalog schema 3 retains existing grants but extends each legacy token cutoff by the configured five-second clock-skew allowance. With the old service stopped and an independently verified backup retained, run `production_admin.py migrate` using the new image before startup. Migration also supports schema 1 directly. Migrate a schema 1 or 2 snapshot offline before using it with the new image. An old binary requires a compatible pre-migration snapshot. Do not use `activate-restore` across schemas. Either roll forward with a schema-compatible repair or roll back on a separate encrypted volume as follows:
