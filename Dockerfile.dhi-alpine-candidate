@@ -21,7 +21,7 @@ COPY identity_policy.py disaster_recovery.py document_source.py reference_rankin
 
 # Check the builder's inherited package inventory. The final runtime uses
 # the same DHI base digest and is independently checked by the workflow.
-RUN python3 -c "import subprocess; raw=subprocess.check_output(['apk','info','-v','sqlite-libs'],text=True).strip(); version=raw.removeprefix('sqlite-libs-').split('-r',1)[0]; numbers=tuple(map(int,version.split('.'))); assert numbers >= (3,54,1), raw; assert subprocess.run(['apk','info','-e','sqlite'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode != 0, 'SQLite CLI package unexpectedly installed'"
+RUN python3 -c "from pathlib import Path; records=Path('/lib/apk/db/installed').read_text().strip().split('\\n\\n'); record=next(r for r in records if 'P:sqlite-libs' in r.splitlines()); version=next(line[2:] for line in record.splitlines() if line.startswith('V:')); numbers=tuple(map(int,version.split('-r',1)[0].split('.'))); assert numbers >= (3,54,1), version; assert not any('P:sqlite' in r.splitlines() for r in records), 'SQLite CLI package unexpectedly installed'"
 
 RUN install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
 
