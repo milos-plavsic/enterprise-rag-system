@@ -28,6 +28,7 @@ jobs:
             python_minor: "3.12"
           - name: docker-hardened-dev
             base: dhi.io/python:3.12-debian13-dev
+            runtime_base: dhi.io/python:3.12-debian13
             python_minor: "3.12"
           # Public Chainguard namespace exposes latest-dev; version-specific
           # tags require an organization entitlement. Pin the observed Python
@@ -37,6 +38,7 @@ jobs:
             python_minor: "3.15"
     env:
       BASE_TAG: ${{ matrix.base }}
+      RUNTIME_BASE_TAG: ${{ matrix.runtime_base || '' }}
       PYTHON_MINOR: ${{ matrix.python_minor }}
       CANDIDATE: rag-evaluation:${{ matrix.name }}
     steps:
@@ -70,19 +72,29 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p evaluation
-          printf '%s\n' "$BASE_TAG" > evaluation/requested-base.txt
-          printf '%s\n' "$PYTHON_MINOR" > evaluation/requested-python-minor.txt
+          printf '%s\\n' "$BASE_TAG" > evaluation/requested-base.txt
+          printf '%s\\n' "$PYTHON_MINOR" > evaluation/requested-python-minor.txt
           git rev-parse HEAD > evaluation/source-commit.txt
           start=$(date +%s)
           if [[ "$BASE_TAG" == current ]]; then
             sed -n '2p' Dockerfile > evaluation/resolved-base.txt
             docker build --platform linux/amd64 --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          elif [[ -n "$RUNTIME_BASE_TAG" ]]; then
+            docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
+            build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+            [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG" 2>&1 | tee evaluation/pull-runtime.log
+            runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
+            [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            printf 'build=%s\\nruntime=%s\\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
+            docker build --platform linux/amd64 --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.dhi-candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           else
             docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
             base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
             [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
-            printf '%s\n' "$base" > evaluation/resolved-base.txt
+            printf '%s\\n' "$base" > evaluation/resolved-base.txt
             docker build --platform linux/amd64 --build-arg "BASE=$base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           fi
           echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
