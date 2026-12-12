@@ -21,15 +21,15 @@ RUN /opt/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashe
 COPY app/ app/
 COPY identity_policy.py disaster_recovery.py document_source.py reference_ranking.py reference_answer.py auth_oidc.py pdf_worker.py pdf_transport.py pdf_daemon.py production_admin.py production_store.py production_runtime.py query_intent.py rag_service.py strict_json.py ./
 
-# The DHI runtime currently contains the sqlite CLI and an older SQLite
-# library. Remove the CLI package and bring in the exact runtime library
-# already used by this repository's production Alpine image.
-COPY --from=runtime-base /lib/apk/db/installed /tmp/runtime-apk-installed
+# Ensure the required SQLite shared library is installed, without retaining
+# the command-line package. The runtime package database is reconciled below.
 RUN set -eux; \
-    python3 -c "from pathlib import Path; records=Path('/tmp/runtime-apk-installed').read_text().strip().split('\\n\\n'); assert any(r.startswith('P:sqlite\\n') for r in records); assert any(r.startswith('P:sqlite-libs\\n') for r in records)"; \
-    apk info -L sqlite > /opt/sqlite-cli-files.txt; \
-    grep -Eq '(^|/)sqlite3$' /opt/sqlite-cli-files.txt; \
-    apk del sqlite; \
+    if apk info -e sqlite >/dev/null 2>&1; then \
+      apk info -L sqlite > /opt/sqlite-cli-files.txt; \
+      apk del sqlite; \
+    else \
+      : > /opt/sqlite-cli-files.txt; \
+    fi; \
     apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main sqlite-libs=3.54.1-r0; \
     python3 -c "from pathlib import Path; records=Path('/lib/apk/db/installed').read_text().strip().split('\\n\\n'); record=next(r for r in records if r.startswith('P:sqlite-libs\\n')); assert 'V:3.54.1-r0' in record; Path('/opt/sqlite-libs.record').write_text(record)"; \
     install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
@@ -46,7 +46,7 @@ COPY --from=build /opt/venv /opt/venv
 COPY --from=build --chown=10001:10001 /app /app
 COPY --from=build --chown=10001:10001 /runtime/var/lib/rag /var/lib/rag
 COPY --from=build --chown=10001:10001 /runtime/run/rag-parser /run/rag-parser
-RUN ["python3","-c","from pathlib import Path; db=Path('/lib/apk/db/installed'); records=[r for r in db.read_text().strip().split('\\n\\n') if r]; assert any(r.startswith('P:sqlite\\n') for r in records); assert any(r.startswith('P:sqlite-libs\\n') for r in records); replacement=Path('/tmp/sqlite-libs.record').read_text(); assert 'V:3.54.1-r0' in replacement; records=[r for r in records if not r.startswith('P:sqlite\\n') and not r.startswith('P:sqlite-libs\\n')]; records.append(replacement); db.write_text('\\n\\n'.join(records)+'\\n'); files=Path('/tmp/sqlite-cli-files.txt').read_text().splitlines(); [Path('/'+raw.strip().lstrip('/')).unlink() for raw in files if raw.strip() and '/' in raw and (Path('/'+raw.strip().lstrip('/')).is_file() or Path('/'+raw.strip().lstrip('/')).is_symlink())]"]
+RUN ["python3","-c","from pathlib import Path; db=Path('/lib/apk/db/installed'); records=[r for r in db.read_text().strip().split('\\n\\n') if r]; replacement=Path('/tmp/sqlite-libs.record').read_text(); assert 'V:3.54.1-r0' in replacement; records=[r for r in records if not r.startswith('P:sqlite\\n') and not r.startswith('P:sqlite-libs\\n')]; records.append(replacement); db.write_text('\\n\\n'.join(records)+'\\n'); Path('/usr/bin/sqlite3').unlink(missing_ok=True); files=Path('/tmp/sqlite-cli-files.txt').read_text().splitlines(); [Path('/'+raw.strip().lstrip('/')).unlink() for raw in files if raw.strip() and '/' in raw and (Path('/'+raw.strip().lstrip('/')).is_file() or Path('/'+raw.strip().lstrip('/')).is_symlink())"]
 USER 10001:10001
 EXPOSE 8000
 ENTRYPOINT []
