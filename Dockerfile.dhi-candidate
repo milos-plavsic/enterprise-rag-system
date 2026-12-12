@@ -39,7 +39,7 @@ RUN set -eux; \
     python -c "from pathlib import Path; import re; original=Path('/tmp/original-sqlite-status').read_text(); assert re.search(r'(?m)^Package: libsqlite3-0$', original); control=Path('/opt/sqlite-control/control').read_text(); control=re.sub(r'(?m)^Package: libsqlite3-0$', 'Package: libsqlite3-0\\nStatus: install ok installed', control, count=1); assert control.startswith('Package: libsqlite3-0\\nStatus: install ok installed\\n'); assert re.search(r'(?m)^Version: 3\\.54\\.1-2$', control); Path('/opt/final-status.d/libsqlite3-0').write_text(control); status=Path('/tmp/runtime-dpkg-status').read_text(); records=[r for r in status.strip().split('\\n\\n') if not re.search(r'(?m)^Package: libsqlite3-0$', r)]; Path('/opt/final-dpkg-status').write_text('\\n\\n'.join(records+[control])+'\\n')"; \
     python -c "from pathlib import Path; root=Path('/opt/sqlite'); paths=sorted('/'+str(p.relative_to(root)) for p in root.rglob('*')); Path('/opt/final-info/libsqlite3-0.list').write_text('\\n'.join(paths)+'\\n')"; \
     for f in md5sums shlibs symbols triggers conffiles; do if [ -f "/opt/sqlite-control/$f" ]; then cp "/opt/sqlite-control/$f" "/opt/final-info/libsqlite3-0.$f"; fi; done; \
-    printf    printf '%s\n' 'repository=https://deb.debian.org/debian suite=forky component=main' 'package=libsqlite3-0' 'version=3.54.1-2' > /opt/sqlite-package-evidence.txt; \
+    printf '%s\n' 'repository=https://deb.debian.org/debian suite=forky component=main' 'package=libsqlite3-0' 'version=3.54.1-2' > /opt/sqlite-package-evidence.txt; \
     sha256sum /tmp/libsqlite3-0_3.54.1-2_amd64.deb | awk '{print $1}' >> /opt/sqlite-package-evidence.txt; \
     rm -rf /var/lib/apt/lists/* /tmp/libsqlite3-0_3.54.1-2_amd64.deb /tmp/original-sqlite-status
 
