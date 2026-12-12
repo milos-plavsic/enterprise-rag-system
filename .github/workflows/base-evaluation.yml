@@ -19,33 +19,40 @@ jobs:
         include:
           - name: alpine-current
             base: current
+            package_manager: apk
             python_minor: "3.12"
           - name: debian-bookworm
             base: docker.io/library/python:3.12-slim-bookworm
+            package_manager: dpkg
             python_minor: "3.12"
           - name: debian-trixie
             base: docker.io/library/python:3.12-slim-trixie
+            package_manager: dpkg
             python_minor: "3.12"
           - name: docker-hardened-dev
             base: dhi.io/python:3.12-debian13-dev
             runtime_base: dhi.io/python:3.12-debian13
             dockerfile: Dockerfile.dhi-candidate
+            package_manager: dpkg
             python_minor: "3.12"
           - name: docker-hardened-alpine
             base: dhi.io/python:3.12.16-alpine3.24-dev
             runtime_base: dhi.io/python:3.12.16-alpine3.24
             dockerfile: Dockerfile.dhi-alpine-candidate
+            package_manager: apk
             python_minor: "3.12"
           # Public Chainguard namespace exposes latest-dev; version-specific
           # tags require an organization entitlement. Pin the observed Python
           # minor so an upstream major/minor change fails the evaluation visibly.
           - name: chainguard-dev
             base: cgr.dev/chainguard/python:latest-dev
+            package_manager: apk
             python_minor: "3.15"
     env:
       BASE_TAG: ${{ matrix.base }}
       RUNTIME_BASE_TAG: ${{ matrix.runtime_base || '' }}
       PYTHON_MINOR: ${{ matrix.python_minor }}
+      PACKAGE_MANAGER: ${{ matrix.package_manager }}
       CANDIDATE_DOCKERFILE: ${{ matrix.dockerfile || 'Dockerfile.candidate' }}
       CANDIDATE: rag-evaluation:${{ matrix.name }}
     steps:
@@ -111,11 +118,18 @@ jobs:
         if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
-          if [[ "$RUNTIME_BASE_TAG" == *alpine* ]]; then
-            docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python3 "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\n\n"); sqlite_lib=next(r for r in records if "P:sqlite-libs" in r.splitlines()); cli_present=any("P:sqlite" in r.splitlines() for r in records); package_version=next(line[2:] for line in sqlite_lib.splitlines() if line.startswith("V:")); package_version_tuple=tuple(map(int,package_version.split("-r",1)[0].split("."))); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),sqlite_cli_package=cli_present))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version_tuple >= (3,54,1); assert not cli_present; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
-          else
-            docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,ssl,sys; from pathlib import Path; status=Path("/var/lib/dpkg/status").read_text(); status_record=next(r for r in status.strip().split("\n\n") if re.search(r"(?m)^Package: libsqlite3-0$",r)); statusd_record=Path("/var/lib/dpkg/status.d/libsqlite3-0").read_text(); package_version=next(line.split(": ",1)[1] for line in statusd_record.splitlines() if line.startswith("Version:")); status_version=next(line.split(": ",1)[1] for line in status_record.splitlines() if line.startswith("Version:")); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,sqlite_status_version=status_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version==status_version=="3.54.1-2"; assert "3.46.1" not in status_record and "3.46.1" not in statusd_record; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
-          fi
+          case "$PACKAGE_MANAGER" in
+            apk)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python3 "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\\n\\n"); sqlite_lib=next(r for r in records if "P:sqlite-libs" in r.splitlines()); cli_present=any("P:sqlite" in r.splitlines() for r in records); package_version=next(line[2:] for line in sqlite_lib.splitlines() if line.startswith("V:")); package_version_tuple=tuple(map(int,package_version.split("-r",1)[0].split("."))); print(json.dumps(dict(package_manager="apk",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),sqlite_cli_package=cli_present))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version_tuple >= (3,54,1); assert not cli_present; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+              ;;
+            dpkg)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,ssl,sys; from pathlib import Path; status=Path("/var/lib/dpkg/status").read_text(); status_record=next(r for r in status.strip().split("\\n\\n") if re.search(r"(?m)^Package: libsqlite3-0$",r)); statusd_record=Path("/var/lib/dpkg/status.d/libsqlite3-0").read_text(); package_version=next(line.split(": ",1)[1] for line in statusd_record.splitlines() if line.startswith("Version:")); status_version=next(line.split(": ",1)[1] for line in status_record.splitlines() if line.startswith("Version:")); print(json.dumps(dict(package_manager="dpkg",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,sqlite_status_version=status_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version==status_version=="3.54.1-2"; assert "3.46.1" not in status_record and "3.46.1" not in statusd_record; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+              ;;
+            *)
+              echo "::error::Unsupported package manager '$PACKAGE_MANAGER' for candidate '$CANDIDATE'."
+              exit 2
+              ;;
+          esac
       - name: Exercise identical deployment smoke
         id: smoke
         if: steps.build.outcome == 'success'
