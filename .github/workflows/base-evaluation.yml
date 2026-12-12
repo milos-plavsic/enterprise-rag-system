@@ -1,0 +1,214 @@
+name: Base image evaluation (non-release)
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  evaluate:
+    name: Evaluate ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: alpine-current
+            base: current
+            python_minor: "3.12"
+          - name: debian-bookworm
+            base: docker.io/library/python:3.12-slim-bookworm
+            python_minor: "3.12"
+          - name: debian-trixie
+            base: docker.io/library/python:3.12-slim-trixie
+            python_minor: "3.12"
+          - name: docker-hardened-dev
+            base: dhi.io/python:3.12-debian13-dev
+            runtime_base: dhi.io/python:3.12-debian13
+            dockerfile: Dockerfile.dhi-candidate
+            python_minor: "3.12"
+          - name: docker-hardened-alpine
+            base: dhi.io/python:3.12.16-alpine3.24-dev
+            runtime_base: dhi.io/python:3.12.16-alpine3.24
+            dockerfile: Dockerfile.dhi-alpine-candidate
+            python_minor: "3.12"
+          # Public Chainguard namespace exposes latest-dev; version-specific
+          # tags require an organization entitlement. Pin the observed Python
+          # minor so an upstream major/minor change fails the evaluation visibly.
+          - name: chainguard-dev
+            base: cgr.dev/chainguard/python:latest-dev
+            python_minor: "3.15"
+    env:
+      BASE_TAG: ${{ matrix.base }}
+      RUNTIME_BASE_TAG: ${{ matrix.runtime_base || '' }}
+      PYTHON_MINOR: ${{ matrix.python_minor }}
+      CANDIDATE_DOCKERFILE: ${{ matrix.dockerfile || 'Dockerfile.candidate' }}
+      CANDIDATE: rag-evaluation:${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Authenticate to Chainguard registry when credentials are configured
+        if: matrix.name == 'chainguard-dev'
+        env:
+          REGISTRY_USERNAME: ${{ secrets.CHAINGUARD_REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.CHAINGUARD_REGISTRY_TOKEN }}
+        run: |
+          if [[ -n "$REGISTRY_USERNAME" && -n "$REGISTRY_TOKEN" ]]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login cgr.dev --username "$REGISTRY_USERNAME" --password-stdin
+          else
+            echo "::notice::Chainguard credentials are not configured; testing whether this image permits anonymous pull."
+          fi
+      - name: Authenticate to Docker Hardened Images when credentials are configured
+        if: startsWith(matrix.name, 'docker-hardened')
+        env:
+          REGISTRY_USERNAME: ${{ secrets.DHI_REGISTRY_USERNAME }}
+          REGISTRY_TOKEN: ${{ secrets.DHI_REGISTRY_TOKEN }}
+        run: |
+          if [[ -n "$REGISTRY_USERNAME" && -n "$REGISTRY_TOKEN" ]]; then
+            printf '%s' "$REGISTRY_TOKEN" | docker login dhi.io --username "$REGISTRY_USERNAME" --password-stdin
+          else
+            echo "::notice::Docker Hardened Images credentials are not configured; testing whether this image permits anonymous pull."
+          fi
+      - name: Resolve candidate and record build outcome
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          printf '%s\\n' "$BASE_TAG" > evaluation/requested-base.txt
+          printf '%s\\n' "$PYTHON_MINOR" > evaluation/requested-python-minor.txt
+          git rev-parse HEAD > evaluation/source-commit.txt
+          start=$(date +%s)
+          if [[ "$BASE_TAG" == current ]]; then
+            sed -n '2p' Dockerfile > evaluation/resolved-base.txt
+            docker build --platform linux/amd64 --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          elif [[ -n "$RUNTIME_BASE_TAG" ]]; then
+            docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
+            build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+            [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG" 2>&1 | tee evaluation/pull-runtime.log
+            runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
+            [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            printf 'build=%s\\nruntime=%s\\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
+            docker build --platform linux/amd64 --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          else
+            docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
+            base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+            [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
+            printf '%s\\n' "$base" > evaluation/resolved-base.txt
+            docker build --platform linux/amd64 --build-arg "BASE=$base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          fi
+          echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
+          docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
+      - name: Record runtime compatibility and security invariants
+        id: runtime
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          if [[ "$RUNTIME_BASE_TAG" == *alpine* ]]; then
+            docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python3 "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\n\n"); sqlite_lib=next(r for r in records if "P:sqlite-libs" in r.splitlines()); cli_present=any("P:sqlite" in r.splitlines() for r in records); package_version=next(line[2:] for line in sqlite_lib.splitlines() if line.startswith("V:")); package_version_tuple=tuple(map(int,package_version.split("-r",1)[0].split("."))); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),sqlite_cli_package=cli_present))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version_tuple >= (3,54,1); assert not cli_present; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+          else
+            docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,ssl,sys; from pathlib import Path; status=Path("/var/lib/dpkg/status").read_text(); status_record=next(r for r in status.strip().split("\n\n") if re.search(r"(?m)^Package: libsqlite3-0$",r)); statusd_record=Path("/var/lib/dpkg/status.d/libsqlite3-0").read_text(); package_version=next(line.split(": ",1)[1] for line in statusd_record.splitlines() if line.startswith("Version:")); status_version=next(line.split(": ",1)[1] for line in status_record.splitlines() if line.startswith("Version:")); print(json.dumps(dict(python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,sqlite_status_version=status_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version==status_version=="3.54.1-2"; assert "3.46.1" not in status_record and "3.46.1" not in statusd_record; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+          fi
+      - name: Exercise identical deployment smoke
+        id: smoke
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          start=$(date +%s)
+          python3 scripts/deployment_smoke.py "$CANDIDATE" 2>&1 | tee evaluation/deployment.log
+          echo "$(( $(date +%s) - start ))" > evaluation/smoke-seconds.txt
+      - name: Scan candidate (same scanner as release gate)
+        id: scan
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
+        with:
+          image: ${{ env.CANDIDATE }}
+          severity-cutoff: high
+          fail-build: false
+          output-format: json
+      - name: Preserve raw scan and evaluate existing policy
+        id: gate
+        if: steps.scan.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCAN: ${{ steps.scan.outputs.json }}
+        run: |
+          cp "$SCAN" evaluation/grype.json
+          python3 scripts/check_image_scan.py evaluation/grype.json 2>&1 | tee evaluation/gate.log
+      - name: Generate candidate SPDX inventory
+        id: sbom
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ${{ env.CANDIDATE }}
+          format: spdx-json
+          output-file: evaluation/image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Record outcomes without claiming release approval
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          mkdir -p evaluation
+          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
+          echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
+          cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: base-evaluation-${{ matrix.name }}-${{ github.sha }}
+          path: evaluation/
+          if-no-files-found: error
+      - name: Require complete evaluation evidence
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          set -euo pipefail
+          # A candidate that fails a runtime, deployment-smoke, or vulnerability
+          # policy check is a valid negative evaluation, not a failed evidence run.
+          # Keep that rejection visible in outcomes.json and the job summary.
+          # The job itself fails only when the evaluation is incomplete or the
+          # evidence-generation stages (build, scan, SBOM) did not complete.
+          [[ "$BUILD" == success ]] || {
+            echo "::error::Candidate build/evidence collection failed (outcome=$BUILD)."
+            exit 1
+          }
+          for stage in RUNTIME SMOKE GATE; do
+            value="${!stage}"
+            if [[ -z "$value" || "$value" == skipped || "$value" == cancelled ]]; then
+              echo "::error::Evaluation stage $stage did not run (outcome=$value)."
+              exit 1
+            fi
+            if [[ "$value" == failure ]]; then
+              echo "::notice::Candidate rejected by $stage; negative result is retained in evaluation/outcomes.json."
+            fi
+          done
+          for stage in SCAN SBOM; do
+            value="${!stage}"
+            if [[ "$value" != success ]]; then
+              echo "::error::Required evidence stage $stage did not succeed (outcome=$value)."
+              exit 1
+            fi
+          done
+          echo "Complete candidate evaluation evidence collected. A green job does not imply candidate acceptance."

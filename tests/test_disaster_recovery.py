@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from disaster_recovery import recover
+from disaster_recovery import _authority, recover
 from document_source import sync
 from production_runtime import deployment_lock
 from production_store import ProductionStore
@@ -171,3 +171,12 @@ def test_readable_restore_preserves_withdrawn_high_water_versions(tmp_path):
     (source / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="higher version"):
         sync(live, source)
+
+
+def test_recovery_authority_rejects_duplicate_nested_history_keys(tmp_path):
+    path = tmp_path / "authority.json"
+    raw = b'{"source_manifest_sha256":null,"source_history":{"alpha":1,"alpha":2},"unmanaged":[]}'
+    path.write_bytes(raw)
+    expected = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        _authority(path, expected)

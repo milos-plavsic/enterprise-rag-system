@@ -8,7 +8,7 @@ import os
 from urllib.parse import urlparse
 from urllib.request import build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler
 from urllib.error import HTTPError
-import json
+from strict_json import loads as strict_json_loads
 from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
 import jwt
 from jwt import PyJWKClient
@@ -32,7 +32,7 @@ class BoundedJWKSClient(PyJWKClient):
         if len(data) > 65_536:
             raise PyJWKClientError("JWKS too large")
         try:
-            keys = json.loads(data)["keys"]
+            keys = strict_json_loads(data)["keys"]
         except (KeyError, TypeError, ValueError) as exc:
             raise PyJWKClientError("invalid JWKS response") from exc
         if not isinstance(keys, list) or not 1 <= len(keys) <= 32 or any(not isinstance(k, dict) for k in keys):

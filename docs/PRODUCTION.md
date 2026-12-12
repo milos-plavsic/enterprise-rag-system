@@ -6,7 +6,7 @@ The separately configured [Juniper Works reference lab](REFERENCE_LAB.md) is a f
 
 ## Install and operate
 
-1. Retrieve the CI image bundle, SBOM and checksum manifest from the approved `main` build. Verify the attestation with `gh attestation verify rag-image.tar.gz --repo milos-plavsic/enterprise-rag-system --signer-workflow milos-plavsic/enterprise-rag-system/.github/workflows/production.yml`, repeat for the SBOM and image ID, then verify `sha256sum -c SHA256SUMS`. Load the verified tar and compare `docker image inspect --format '{{.Id}}' IMAGE` with `rag-image.id`. Import that image into the approved registry and configure `RAG_IMAGE` using its **registry digest**, not a mutable tag. Use the same digest for the API and parser. The workflow does not auto-publish or deploy.
+1. Retrieve the complete CI candidate bundle from the approved `main` build. Verify the GitHub build-provenance attestations for the attested subjects, then run `sha256sum -c SHA256SUMS` before loading anything. `rag-image-identity.json` binds the saved Docker archive SHA-256, the archive-derived image config digest (`rag-image.id`) and the scanner-validated local manifest digest; Docker's implementation-specific `.Id` is not used as a portable cross-tool identity. Load only the verified archive. If it is imported into an approved registry, record the mapping from this verified candidate to the resulting immutable **registry manifest digest**, verify the registry content/provenance according to the registry's controls, and configure `RAG_IMAGE` with that registry digest, not a mutable tag. Use the same registry digest for the API and parser. The workflow does not auto-publish or deploy.
 2. Provision an encrypted local block-backed directory `RAG_DATA_PATH`, owned by UID/GID 10001 with mode `0700`. Do not mount a network filesystem. Provision a unique audit HMAC key through a read-only file `RAG_AUDIT_KEY_PATH` readable by UID 10001 and restricted from other users. An encrypted dedicated backup target and central log transport are operator responsibilities.
 3. Put a trusted TLS ingress in front of the Compose loopback listener. Enforce approved client networks and identity, pre-auth connection and request limits, body deadlines, TLS settings and an egress policy limiting API outbound connections to the approved IdP endpoint. Do not make `/ready` or `/health` public. The parser has no network and only mounts the Unix socket volume, not corpus data or identity/audit secrets.
 4. Configure `RAG_OIDC_ISSUER`, `RAG_OIDC_AUDIENCE`, `RAG_OIDC_JWKS_URL` and, if different, `RAG_OIDC_ROLE_CLAIM`. The contract is an RS256 access token (`typ: at+jwt`, not an ID token) with an explicit key ID, an exact trusted issuer and API audience, a stable subject, the application role claim, and a lifetime of no more than five minutes. The app allows five seconds of clock skew. JWKS caching is bounded to one minute, and production also checks a local entitlement for each operation. Keep IdP and host clocks synchronised and pre-publish new keys before issuing tokens. An unavailable IdP is not bypassed. Cached keys remain valid until their cache expires, unless access was locally revoked.
@@ -24,6 +24,12 @@ The application requires both the signed IdP role and the locally granted role. 
 
 Uploaded documents are manager-only and private to the authenticated uploader, not shared across managers. An operator can publish reviewed documents to named roles, change the roles with `document-roles ID --role ROLE`, clear them by omitting `--role`, or remove the document with `delete ID`. Managers can delete only their own uploads. SQLite transactions persist the text chunks, document source ID and content hash together. Raw files are not retained or served. This does not make old snapshots or WAL history instantly disappear. Define deletion handling for encrypted backups and retention tiers, and reconcile deleted documents before any restored copy is brought online. The DB's policy history includes identifiers and is sensitive.
 
+## SQLite runtime and scanner dispositions
+
+The runtime requires SQLite 3.54.1 or newer through Python's `sqlite3` module. The standalone `sqlite3` CLI is not required and must not be shipped. Runtime probes verify the loaded SQLite version and that `sqlite3` is not on `PATH`.
+
+Docker Scout's DHI advisory describes CVE-2026-119586 as command injection in the SQLite command-line shell's `.recover` output and identifies the affected package as `dhi/sqlite` (APK), not `sqlite-libs`. The DHI Alpine candidate SBOM contains `sqlite-libs` 3.54.1-r2 only; its runtime probe confirms that neither the `sqlite` CLI package nor a `sqlite3` executable is present. The scanner therefore has exact not-affected dispositions for `sqlite-libs` 3.54.1-r0 and 3.54.1-r2 (Alpine). The separate `sqlite`/`sqlite3` CLI package remains blocking. CVE-2026-119373, CVE-2026-119374, and CVE-2026-119379 are dispositioned only for the exact Debian `libsqlite3-0` 3.54.1-2 package because upstream records them fixed in SQLite 3.54.0. These are package/version-specific dispositions, not general CVE suppressions; review them again whenever the package or version changes. Sources: https://scout.docker.com/vulnerabilities/id/CVE-2026-119586?n=sqlite&ns=dhi&s=dhi&t=apk&vr=%3E%3D0 and https://www.sqlite.org/cves.html.
+
 ## Upgrade notes
 
 Catalog schema 3 retains existing grants but extends each legacy token cutoff by the configured five-second clock-skew allowance. With the old service stopped and an independently verified backup retained, run `production_admin.py migrate` using the new image before startup. Migration also supports schema 1 directly. Migrate a schema 1 or 2 snapshot offline before using it with the new image. An old binary requires a compatible pre-migration snapshot. Do not use `activate-restore` across schemas. Either roll forward with a schema-compatible repair or roll back on a separate encrypted volume as follows:
@@ -31,6 +37,35 @@ Catalog schema 3 retains existing grants but extends each legacy token cutoff by
 1. Stop the API and operator jobs, close ingress, and leave the migrated volume unchanged. Copy the verified pre-migration snapshot into a new UID-owned `0700` volume as `catalog.sqlite3`.
 2. Point `RAG_DATA_PATH` at the new volume and `RAG_IMAGE` at the verified previous digest. With that image's operator CLI, clear snapshot grants and reconcile all changes to managed and individually published documents against the current authoritative source. If the old schema or tooling cannot represent the required current policies, do not serve the old snapshot. Roll forward instead.
 3. Start the previous image against only the new volume, still behind closed ingress. Check readiness and known-denied access, regrant only current subjects, then validate positive access with fresh tokens. Keep the original migrated volume available for a forward recovery. Rehearse this with the actual previous image before adopting it as a rollback plan.
+
+## Image vulnerability disposition
+
+The production candidate pins OpenSSL 3.5.10 (`libcrypto3` and `libssl3`
+at `3.5.10-r0`) and Alpine v3.24 BusyBox source package `busybox` at
+`1.37.0-r32`. Alpine's advisory identifies the source package as
+`pkg:apk/alpine/busybox?arch=source`. The installed binary outputs covered
+by the package-family update are `busybox`, `busybox-binsh` and
+`ssl_client`; the source-to-binary mapping is recorded with OSV and Tenable
+corroborating references in `security/openssl-3.5.10-r0-fixed.json`.
+The evaluator accepts only those exact binary package names, APK type and
+fixed version. This is a package-release disposition, not a claim that
+BusyBox httpd is installed, enabled or reachable in this application.
+
+The release gate evaluates both Grype and Trivy findings against exact
+package names, versions and APK type, with runtime package evidence. It does
+not waive unrelated high, critical or unknown findings. The reviewed release
+VEX contains fixed-package statements only; it does not serialize the SQLite
+`not_affected` disposition. The manifest-bound `rag-release-decisions.json`
+artifact is authoritative for all evaluated scanner dispositions, including
+SQLite `not_affected` and unresolved findings. Consumers must retain and
+consult both artifacts. A successful build and release-policy evaluation are
+required before review; this is not a deployment approval.
+
+The image identity receipt separately records whether Buildx config and
+manifest digests were both available and cross-checked. A `partial` or
+`unavailable` Buildx metadata status is an explicit limitation in that
+corroborating source; the independently verified archive, OCI manifest and
+scanner identity checks remain the portable image-identity basis.
 
 ## Recovery and monitoring
 
@@ -69,9 +104,3 @@ The command refuses a healthy active catalog, verifies the recovery record again
 
 Reference baselines for review include [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/), [NIST AI 600-1](https://doi.org/10.6028/NIST.AI.600-1) and [SLSA provenance](https://slsa.dev/spec/v1.2/provenance). These are reference points, not claims of certification or conformance.
 
-
-## Image vulnerability disposition
-
-The production image updates Alpine `zlib` and `krb5-libs` to the vendor fixed packages. It temporarily uses the checksum-pinned, signed Alpine `sqlite-libs` 3.54.1-r0 from the Alpine edge package repository because 3.24 still ships 3.53.4. No edge package repository is enabled in the image. Revisit the one package override when 3.24 provides a stable patched library. The [SQLite release history](https://www.sqlite.org/changes.html) and [Debian maintainer record](https://bugs.debian.org/1152790) document the upstream 3.54 library fixes.
-
-The sole exact-match disposition in the high/critical scan gate is `CVE-2026-119586` on Alpine `sqlite-libs` 3.54.1-r0. The advisory describes the `sqlite3` command-line shell's `.recover` command, which is absent from this image. No application or restore command shells out to `sqlite3`. CI checks the actual runtime library and CLI absence before packaging. The raw report is retained even when the gate fails. A match on another package, version or advisory is not waived. See the [vendor advisory](https://bugzilla.redhat.com/show_bug.cgi?id=CVE-2026-119586).
