@@ -92,3 +92,44 @@ def test_debian_sqlite_cli_cve_does_not_cover_cli_package(tmp_path, capsys):
     path.write_text(json.dumps({"matches": [row]}), encoding="utf-8")
     assert main(path) == 1
     assert "CVE-2026-119586" in capsys.readouterr().out
+
+def test_alpine_sqlite_libs_r2_cli_only_cve_is_not_affected(tmp_path, capsys):
+    row = report()["matches"][0]
+    row["vulnerability"]["id"] = "CVE-2026-119586"
+    row["artifact"].update({
+        "name": "sqlite-libs",
+        "version": "3.54.1-r2",
+        "type": "apk",
+    })
+    path = tmp_path / "scan.json"
+    path.write_text(json.dumps({"matches": [row]}), encoding="utf-8")
+    assert main(path) == 0
+    assert "not affected" in capsys.readouterr().out
+
+
+def test_alpine_sqlite_cli_package_is_not_covered_by_library_disposition(tmp_path, capsys):
+    row = report()["matches"][0]
+    row["vulnerability"]["id"] = "CVE-2026-119586"
+    row["artifact"].update({
+        "name": "sqlite",
+        "version": "3.54.1-r2",
+        "type": "apk",
+    })
+    path = tmp_path / "scan.json"
+    path.write_text(json.dumps({"matches": [row]}), encoding="utf-8")
+    assert main(path) == 1
+    assert "CVE-2026-119586" in capsys.readouterr().out
+
+
+def test_alpine_sqlite_libs_disposition_is_exact_version(tmp_path, capsys):
+    row = report()["matches"][0]
+    row["vulnerability"]["id"] = "CVE-2026-119586"
+    row["artifact"].update({
+        "name": "sqlite-libs",
+        "version": "3.54.1-r3",
+        "type": "apk",
+    })
+    path = tmp_path / "scan.json"
+    path.write_text(json.dumps({"matches": [row]}), encoding="utf-8")
+    assert main(path) == 1
+    assert "CVE-2026-119586" in capsys.readouterr().out
