@@ -1,11 +1,9 @@
 # syntax=docker/dockerfile:1
 # DHI Alpine evaluation only. The dev image is a builder; the non-dev DHI
-# image is the final runtime. The CLI is removed; only the patched SQLite
-# shared library remains. A successful evaluation is not release approval.
+# image is the final runtime. The base already carries the patched SQLite
+# shared library; no CLI or package overlay is needed.
 ARG BUILD_BASE
 ARG RUNTIME_BASE
-
-FROM ${RUNTIME_BASE} AS runtime-base
 
 FROM ${BUILD_BASE} AS build
 USER 0:0
@@ -21,32 +19,20 @@ RUN /opt/venv/bin/pip install --no-cache-dir --only-binary=:all: --require-hashe
 COPY app/ app/
 COPY identity_policy.py disaster_recovery.py document_source.py reference_ranking.py reference_answer.py auth_oidc.py pdf_worker.py pdf_transport.py pdf_daemon.py production_admin.py production_store.py production_runtime.py query_intent.py rag_service.py strict_json.py ./
 
-# Ensure the required SQLite shared library is installed, without retaining
-# the command-line package. The runtime package database is reconciled below.
-RUN set -eux; \
-    if apk info -e sqlite >/dev/null 2>&1; then \
-      apk info -L sqlite > /opt/sqlite-cli-files.txt; \
-      apk del sqlite; \
-    else \
-      : > /opt/sqlite-cli-files.txt; \
-    fi; \
-    apk add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main sqlite-libs=3.54.1-r0; \
-    python3 -c "from pathlib import Path; records=Path('/lib/apk/db/installed').read_text().strip().split('\\n\\n'); record=next(r for r in records if r.startswith('P:sqlite-libs\\n')); assert 'V:3.54.1-r0' in record; Path('/opt/sqlite-libs.record').write_text(record)"; \
-    install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
+# Check the builder's inherited package inventory. The final runtime uses
+# the same DHI base digest and is independently checked by the workflow.
+RUN python3 -c "import subprocess; raw=subprocess.check_output(['apk','info','-v','sqlite-libs'],text=True).strip(); version=raw.removeprefix('sqlite-libs-').split('-r',1)[0]; numbers=tuple(map(int,version.split('.'))); assert numbers >= (3,54,1), raw; assert subprocess.run(['apk','info','-e','sqlite'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode != 0, 'SQLite CLI package unexpectedly installed'"
+
+RUN install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
 
 FROM ${RUNTIME_BASE} AS runtime
-USER 0:0
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production \
     VIRTUAL_ENV=/opt/venv PATH="/opt/venv/bin:${PATH}"
 WORKDIR /app
-COPY --from=build /usr/lib/libsqlite3.so.0* /usr/lib/
-COPY --from=build /opt/sqlite-libs.record /tmp/sqlite-libs.record
-COPY --from=build /opt/sqlite-cli-files.txt /tmp/sqlite-cli-files.txt
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build --chown=10001:10001 /app /app
 COPY --from=build --chown=10001:10001 /runtime/var/lib/rag /var/lib/rag
 COPY --from=build --chown=10001:10001 /runtime/run/rag-parser /run/rag-parser
-RUN ["python3","-c","from pathlib import Path; db=Path('/lib/apk/db/installed'); records=[r for r in db.read_text().strip().split('\\n\\n') if r]; replacement=Path('/tmp/sqlite-libs.record').read_text(); assert 'V:3.54.1-r0' in replacement; records=[r for r in records if not r.startswith('P:sqlite\\n') and not r.startswith('P:sqlite-libs\\n')]; records.append(replacement); db.write_text('\\n\\n'.join(records)+'\\n'); Path('/usr/bin/sqlite3').unlink(missing_ok=True); files=Path('/tmp/sqlite-cli-files.txt').read_text().splitlines(); [Path('/'+raw.strip().lstrip('/')).unlink() for raw in files if raw.strip() and '/' in raw and (Path('/'+raw.strip().lstrip('/')).is_file() or Path('/'+raw.strip().lstrip('/')).is_symlink())"]
 USER 10001:10001
 EXPOSE 8000
 ENTRYPOINT []
