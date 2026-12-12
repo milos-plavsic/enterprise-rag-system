@@ -2,20 +2,66 @@
   "required_status_checks": {
     "strict": true,
     "checks": [
-      { "context": "tests (3.11)", "app_id": 15368 },
-      { "context": "tests (3.12)", "app_id": 15368 },
-      { "context": "tests (3.13)", "app_id": 15368 },
-      { "context": "static", "app_id": 15368 },
-      { "context": "CodeQL (Python)", "app_id": 15368 },
-      { "context": "CodeQL", "app_id": 57789 },
-      { "context": "CodeQL original TLS regression gate", "app_id": 15368 },
-      { "context": "image", "app_id": 15368 },
-      { "context": "reference", "app_id": 15368 },
-      { "context": "Evaluate alpine-current", "app_id": 15368 },
-      { "context": "Evaluate debian-bookworm", "app_id": 15368 },
-      { "context": "Evaluate debian-trixie", "app_id": 15368 },
-      { "context": "Evaluate docker-hardened-dev", "app_id": 15368 },
-      { "context": "Evaluate chainguard-dev", "app_id": 15368 }
+      {
+        "context": "tests (3.11)",
+        "app_id": 15368
+      },
+      {
+        "context": "tests (3.12)",
+        "app_id": 15368
+      },
+      {
+        "context": "tests (3.13)",
+        "app_id": 15368
+      },
+      {
+        "context": "static",
+        "app_id": 15368
+      },
+      {
+        "context": "CodeQL (Python)",
+        "app_id": 15368
+      },
+      {
+        "context": "CodeQL",
+        "app_id": 57789
+      },
+      {
+        "context": "CodeQL original TLS regression gate",
+        "app_id": 15368
+      },
+      {
+        "context": "image",
+        "app_id": 15368
+      },
+      {
+        "context": "reference",
+        "app_id": 15368
+      },
+      {
+        "context": "Evaluate alpine-current",
+        "app_id": 15368
+      },
+      {
+        "context": "Evaluate debian-bookworm",
+        "app_id": 15368
+      },
+      {
+        "context": "Evaluate debian-trixie",
+        "app_id": 15368
+      },
+      {
+        "context": "Evaluate docker-hardened-dev",
+        "app_id": 15368
+      },
+      {
+        "context": "Evaluate docker-hardened-alpine",
+        "app_id": 15368
+      },
+      {
+        "context": "Evaluate chainguard-dev",
+        "app_id": 15368
+      }
     ]
   },
   "enforce_admins": true,
