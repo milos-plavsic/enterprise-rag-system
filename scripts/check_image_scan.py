@@ -27,8 +27,11 @@ def main(path: Path) -> int:
         # 119586 as a CLI-only issue, not a defect in the core library:
         # https://www.sqlite.org/cves.html
         package_key = (vulnerability["id"], package["name"], package["version"], package["type"])
-        if package_key == ("CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk"):
-            print("CVE-2026-119586: not affected (SQLite CLI absent; see docs/PRODUCTION.md).")
+        if package_key in {
+            ("CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk"),
+            ("CVE-2026-119586", "sqlite-libs", "3.54.1-r2", "apk"),
+        }:
+            print("CVE-2026-119586: not affected (sqlite-libs is the core library; the vulnerable CLI is a separate package).")
             continue
         if package_key == ("CVE-2026-119586", "libsqlite3-0", "3.54.1-2", "deb"):
             print("CVE-2026-119586: not affected (libsqlite3-0 is the core library; CLI absent).")
