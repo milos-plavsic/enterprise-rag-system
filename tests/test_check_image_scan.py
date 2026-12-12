@@ -93,12 +93,13 @@ def test_debian_sqlite_cli_cve_does_not_cover_cli_package(tmp_path, capsys):
     assert main(path) == 1
     assert "CVE-2026-119586" in capsys.readouterr().out
 
-def test_alpine_sqlite_libs_r2_cli_only_cve_is_not_affected(tmp_path, capsys):
+@pytest.mark.parametrize("version", ["3.54.1-r0", "3.54.1-r2"])
+def test_alpine_sqlite_libs_cli_only_cve_is_not_affected(tmp_path, capsys, version):
     row = report()["matches"][0]
     row["vulnerability"]["id"] = "CVE-2026-119586"
     row["artifact"].update({
         "name": "sqlite-libs",
-        "version": "3.54.1-r2",
+        "version": version,
         "type": "apk",
     })
     path = tmp_path / "scan.json"
