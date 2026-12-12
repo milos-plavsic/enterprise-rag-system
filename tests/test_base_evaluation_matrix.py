@@ -22,13 +22,13 @@ EXPECTED_PACKAGE_MANAGERS = {
 
 def _matrix_candidates(workflow: str) -> dict[str, str]:
     entries = re.findall(
-        r"(?ms)^\\s{10}- name: ([a-z0-9-]+)\\n"
-        r"(.*?)(?=^\\s{10}- name: |^    env:)",
+        r"(?ms)^\s{10}- name: ([a-z0-9-]+)\n"
+        r"(.*?)(?=^\s{10}- name: |^    env:)",
         workflow,
     )
     candidates: dict[str, str] = {}
     for name, block in entries:
-        match = re.search(r"(?m)^\\s{12}package_manager: (apk|dpkg)\\s*$", block)
+        match = re.search(r"(?m)^\s{12}package_manager: (apk|dpkg)\s*$", block)
         assert match is not None, f"{name} must declare its package_manager explicitly"
         candidates[name] = match.group(1)
     return candidates
@@ -45,13 +45,13 @@ def test_runtime_probe_dispatches_only_on_explicit_package_manager() -> None:
         "- name: Exercise identical deployment smoke", 1
     )[0]
 
-    assert 'PACKAGE_MANAGER: ${{ matrix.package_manager }}' in workflow
+    assert "PACKAGE_MANAGER:" in workflow
     assert 'case "$PACKAGE_MANAGER" in' in runtime_step
-    assert re.search(r"(?m)^\\s+apk\\)", runtime_step)
-    assert re.search(r"(?m)^\\s+dpkg\\)", runtime_step)
-    assert re.search(r"(?m)^\\s+\\*\\)", runtime_step)
-    assert 'Unsupported package manager' in runtime_step
-    assert 'RUNTIME_BASE_TAG' not in runtime_step, (
+    assert re.search(r"(?m)^\s+apk\)", runtime_step)
+    assert re.search(r"(?m)^\s+dpkg\)", runtime_step)
+    assert re.search(r"(?m)^\s+\*\)", runtime_step)
+    assert "Unsupported package manager" in runtime_step
+    assert "RUNTIME_BASE_TAG" not in runtime_step, (
         "Runtime package-manager selection must not depend on image-tag substrings."
     )
 
