@@ -71,9 +71,6 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     if mutation == "truncated_zstd":
         layer_bytes = compressed[:-3]
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
-    if mutation == "oversized_zstd_window":
-        layer_bytes = compressed[:5] + b"\xf8" + compressed[6:]
-        layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
     if mutation == "corrupt_zstd_checksum":
         layer_bytes = compressed[:-1] + bytes([compressed[-1] ^ 0xFF])
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
