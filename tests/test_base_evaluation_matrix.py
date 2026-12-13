@@ -98,4 +98,7 @@ def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> 
     assert "if: steps.identity.outcome == 'success'" in workflow
     assert 'IDENTITY: ${{ steps.identity.outcome }}' in workflow
     assert '"IDENTITY"' in workflow
+    assert '[[ "$IDENTITY" == success ]]' in workflow
+    assert "for stage in RUNTIME SMOKE GATE; do" in workflow
+    assert "for stage in RUNTIME SMOKE IDENTITY GATE; do" not in workflow
     assert "evaluation/image.tar" in workflow
