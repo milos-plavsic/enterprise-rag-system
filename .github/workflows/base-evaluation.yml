@@ -113,6 +113,9 @@ jobs:
           fi
           echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
           docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
+          # Preserve the exact candidate image scanned below for independent
+          # archive/config/manifest identity verification.
+          docker save "$CANDIDATE" --output evaluation/image.tar
       - name: Record runtime compatibility and security invariants
         id: runtime
         if: steps.build.outcome == 'success'
@@ -123,7 +126,7 @@ jobs:
               docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python3 "$CANDIDATE" -c 'import json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\n\n"); sqlite_lib=next(r for r in records if "P:sqlite-libs" in r.splitlines()); cli_present=any("P:sqlite" in r.splitlines() for r in records); package_version=next(line[2:] for line in sqlite_lib.splitlines() if line.startswith("V:")); package_version_tuple=tuple(map(int,package_version.split("-r",1)[0].split("."))); print(json.dumps(dict(package_manager="apk",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),sqlite_cli_package=cli_present))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version_tuple >= (3,54,1); assert not cli_present; assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
               ;;
             dpkg)
-              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,ssl,sys; from pathlib import Path; status=Path("/var/lib/dpkg/status").read_text(); status_record=next(r for r in status.strip().split("\n\n") if re.search(r"(?m)^Package: libsqlite3-0$",r)); statusd_record=Path("/var/lib/dpkg/status.d/libsqlite3-0").read_text(); package_version=next(line.split(": ",1)[1] for line in statusd_record.splitlines() if line.startswith("Version:")); status_version=next(line.split(": ",1)[1] for line in status_record.splitlines() if line.startswith("Version:")); print(json.dumps(dict(package_manager="dpkg",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=package_version,sqlite_status_version=status_version,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert package_version==status_version=="3.54.1-2"; assert "3.46.1" not in status_record and "3.46.1" not in statusd_record; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" --entrypoint python "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,ssl,sys; from pathlib import Path; status=Path("/var/lib/dpkg/status").read_text(); record=next(r for r in status.strip().split("\\n\\n") if re.search(r"(?m)^Package: libsqlite3-0$",r)); version=next(line.split(": ",1)[1] for line in record.splitlines() if line.startswith("Version:")); state=next(line.split(": ",1)[1] for line in record.splitlines() if line.startswith("Status:")); print(json.dumps(dict(package_manager="dpkg",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=version,sqlite_package_status=state,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert version=="3.54.1-2"; assert state=="install ok installed"; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
               ;;
             *)
               echo "::error::Unsupported package manager '$PACKAGE_MANAGER' for candidate '$CANDIDATE'."
@@ -148,14 +151,22 @@ jobs:
           severity-cutoff: high
           fail-build: false
           output-format: json
-      - name: Preserve raw scan and evaluate existing policy
-        id: gate
+      - name: Bind Grype report to the exact archived candidate image
+        id: identity
         if: steps.scan.outcome == 'success'
         continue-on-error: true
         env:
           SCAN: ${{ steps.scan.outputs.json }}
         run: |
+          set -euo pipefail
           cp "$SCAN" evaluation/grype.json
+          printf '{}\\n' > evaluation/build-metadata.json
+          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json 2>&1 | tee evaluation/identity.log
+      - name: Evaluate existing policy against identity-bound scan
+        id: gate
+        if: steps.identity.outcome == 'success'
+        continue-on-error: true
+        run: |
           python3 scripts/check_image_scan.py evaluation/grype.json 2>&1 | tee evaluation/gate.log
       - name: Generate candidate SPDX inventory
         id: sbom
@@ -175,11 +186,12 @@ jobs:
           RUNTIME: ${{ steps.runtime.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
           SCAN: ${{ steps.scan.outcome }}
+          IDENTITY: ${{ steps.identity.outcome }}
           GATE: ${{ steps.gate.outcome }}
           SBOM: ${{ steps.sbom.outcome }}
         run: |
           mkdir -p evaluation
-          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
+          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
           echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
           cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -208,7 +220,7 @@ jobs:
             echo "::error::Candidate build/evidence collection failed (outcome=$BUILD)."
             exit 1
           }
-          for stage in RUNTIME SMOKE GATE; do
+          for stage in RUNTIME SMOKE IDENTITY GATE; do
             value="${!stage}"
             if [[ -z "$value" || "$value" == skipped || "$value" == cancelled ]]; then
               echo "::error::Evaluation stage $stage did not run (outcome=$value)."
