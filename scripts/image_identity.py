@@ -129,7 +129,13 @@ def archive_identity(path: Path, expected_ref: str) -> dict:
     }
 
 
-def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict) -> dict:
+def identity(
+    build: dict,
+    report: dict,
+    expected_ref: str,
+    archive_receipt: dict,
+    scanner_reference: str | None = None,
+) -> dict:
     config = _digest(archive_receipt.get("config_digest"), "archive config digest")
     archive_sha256 = _digest(archive_receipt.get("archive_sha256"), "archive digest")
     canonical_manifest = _digest(
@@ -165,7 +171,8 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
     if not isinstance(source, dict) or source.get("type") != "image":
         raise ValueError("Grype source is not an image")
     target = source.get("target")
-    if not isinstance(target, dict) or target.get("userInput") != expected_ref:
+    expected_scanner_reference = scanner_reference or expected_ref
+    if not isinstance(target, dict) or target.get("userInput") != expected_scanner_reference:
         raise ValueError("Grype scanned an unexpected image reference")
     grype_config = _digest(target.get("imageID"), "Grype config digest")
     scanner_manifest_digest = _digest(
@@ -211,6 +218,7 @@ def identity(build: dict, report: dict, expected_ref: str, archive_receipt: dict
         "schema": 1,
         "source_repository": f"https://github.com/{REPOSITORY}",
         "image_reference": expected_ref,
+        "scanner_image_reference": expected_scanner_reference,
         "product_id": (
             f"https://github.com/{REPOSITORY}/container-images/sha256/{manifest_hex}"
         ),
@@ -245,6 +253,10 @@ def main() -> None:
     parser.add_argument("image_reference")
     parser.add_argument("image_archive", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--scanner-reference",
+        help="Exact Grype source reference when scanning the archived image directly.",
+    )
     args = parser.parse_args()
     archive_receipt = archive_identity(args.image_archive, args.image_reference)
     receipt = identity(
