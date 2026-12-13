@@ -7,6 +7,11 @@ import re
 import tarfile
 import zlib
 
+try:
+    import zstandard
+except ImportError:  # zstd is an optional verifier dependency
+    zstandard = None
+
 if __package__:
     from .strict_json import loads as strict_json_loads
 else:
@@ -29,6 +34,10 @@ COMPRESSED = {
 UNCOMPRESSED = {
     "application/vnd.docker.image.rootfs.diff.tar",
     "application/vnd.oci.image.layer.v1.tar",
+}
+ZSTD_COMPRESSED = {
+    "application/vnd.docker.image.rootfs.diff.tar.zstd",
+    "application/vnd.oci.image.layer.v1.tar+zstd",
 }
 
 
@@ -56,6 +65,22 @@ def _read_member(archive: tarfile.TarFile, name: str, limit: int) -> bytes:
     if len(content) != member.size:
         raise ValueError("incomplete OCI archive member")
     return content
+
+
+class _HashingReader:
+    """Hash bytes consumed by a streaming decompressor."""
+
+    def __init__(self, source, digest) -> None:
+        self.source = source
+        self.digest = digest
+        self.bytes_read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self.source.read(size)
+        if data:
+            self.digest.update(data)
+            self.bytes_read += len(data)
+        return data
 
 
 def verify_oci_archive(
@@ -154,7 +179,7 @@ def verify_oci_archive(
         if archive_name != path or _digest(diff_id, "rootfs diff ID") != diff_id:
             raise ValueError("OCI layer and rootfs descriptor disagreement")
         media_type = layer.get("mediaType")
-        if media_type not in COMPRESSED | UNCOMPRESSED:
+        if media_type not in COMPRESSED | UNCOMPRESSED | ZSTD_COMPRESSED:
             raise ValueError("unsupported OCI layer media type")
         try:
             member = archive.getmember(path)
@@ -173,52 +198,84 @@ def verify_oci_archive(
         content_hash = hashlib.sha256()
         expanded_hash = hashlib.sha256()
         expanded_size = 0
-        decoder = (
-            zlib.decompressobj(16 + zlib.MAX_WBITS)
-            if media_type in COMPRESSED else None
-        )
-        stream = archive.extractfile(member)
-        if stream is None:
-            raise ValueError("unreadable OCI image layer")
-        with stream:
-            while block := stream.read(1_048_576):
-                content_hash.update(block)
-                if decoder is None:
-                    data = block
-                else:
-                    try:
-                        output_limit = min(
-                            MAX_EXPANDED_BYTES - expanded_size + 1,
-                            MAX_TOTAL_EXPANDED_BYTES - total_expanded_size + 1,
-                        )
-                        data = decoder.decompress(block, output_limit)
-                    except zlib.error as exc:
-                        raise ValueError("invalid compressed OCI layer") from exc
-                expanded_size += len(data)
-                total_expanded_size += len(data)
-                if expanded_size > MAX_EXPANDED_BYTES:
-                    raise ValueError("expanded OCI layer exceeds safety limit")
-                if total_expanded_size > MAX_TOTAL_EXPANDED_BYTES:
-                    raise ValueError("aggregate expanded OCI layers exceed safety limit")
-                if decoder is not None and decoder.unconsumed_tail:
-                    raise ValueError("OCI gzip output exceeds aggregate safety limit")
-                expanded_hash.update(data)
-        if decoder is not None:
-            try:
-                trailer = decoder.flush()
-            except zlib.error as exc:
-                raise ValueError("invalid OCI layer gzip trailer") from exc
-            expanded_size += len(trailer)
-            total_expanded_size += len(trailer)
-            if (
-                expanded_size > MAX_EXPANDED_BYTES
-                or total_expanded_size > MAX_TOTAL_EXPANDED_BYTES
-                or not decoder.eof
-                or decoder.unused_data
-                or decoder.unconsumed_tail
-            ):
-                raise ValueError("incomplete or ambiguous OCI gzip member")
-            expanded_hash.update(trailer)
+        if media_type in ZSTD_COMPRESSED:
+            if zstandard is None:
+                raise ValueError("zstandard decoder is unavailable")
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise ValueError("unreadable OCI image layer")
+            with stream:
+                hashed_stream = _HashingReader(stream, content_hash)
+                try:
+                    decompressor = zstandard.ZstdDecompressor(
+                        max_window_size=MAX_LAYER_BYTES // 1024
+                    )
+                    with decompressor.stream_reader(
+                        hashed_stream,
+                        read_size=1_048_576,
+                        read_across_frames=True,
+                        closefd=False,
+                    ) as decoded:
+                        while data := decoded.read(1_048_576):
+                            expanded_size += len(data)
+                            total_expanded_size += len(data)
+                            if expanded_size > MAX_EXPANDED_BYTES:
+                                raise ValueError("expanded OCI layer exceeds safety limit")
+                            if total_expanded_size > MAX_TOTAL_EXPANDED_BYTES:
+                                raise ValueError("aggregate expanded OCI layers exceed safety limit")
+                            expanded_hash.update(data)
+                except zstandard.ZstdError as exc:
+                    raise ValueError("invalid compressed OCI zstd layer") from exc
+            if hashed_stream.bytes_read != member.size:
+                raise ValueError("incomplete or ambiguous OCI zstd frame")
+            decoder = None
+        else:
+            decoder = (
+                zlib.decompressobj(16 + zlib.MAX_WBITS)
+                if media_type in COMPRESSED else None
+            )
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise ValueError("unreadable OCI image layer")
+            with stream:
+                while block := stream.read(1_048_576):
+                    content_hash.update(block)
+                    if decoder is None:
+                        data = block
+                    else:
+                        try:
+                            output_limit = min(
+                                MAX_EXPANDED_BYTES - expanded_size + 1,
+                                MAX_TOTAL_EXPANDED_BYTES - total_expanded_size + 1,
+                            )
+                            data = decoder.decompress(block, output_limit)
+                        except zlib.error as exc:
+                            raise ValueError("invalid compressed OCI layer") from exc
+                    expanded_size += len(data)
+                    total_expanded_size += len(data)
+                    if expanded_size > MAX_EXPANDED_BYTES:
+                        raise ValueError("expanded OCI layer exceeds safety limit")
+                    if total_expanded_size > MAX_TOTAL_EXPANDED_BYTES:
+                        raise ValueError("aggregate expanded OCI layers exceed safety limit")
+                    if decoder is not None and decoder.unconsumed_tail:
+                        raise ValueError("OCI gzip output exceeds aggregate safety limit")
+                    expanded_hash.update(data)
+            if decoder is not None:
+                try:
+                    trailer = decoder.flush()
+                except zlib.error as exc:
+                    raise ValueError("invalid OCI layer gzip trailer") from exc
+                expanded_size += len(trailer)
+                total_expanded_size += len(trailer)
+                if (
+                    expanded_size > MAX_EXPANDED_BYTES
+                    or total_expanded_size > MAX_TOTAL_EXPANDED_BYTES
+                    or not decoder.eof
+                    or decoder.unused_data
+                    or decoder.unconsumed_tail
+                ):
+                    raise ValueError("incomplete or ambiguous OCI gzip member")
+                expanded_hash.update(trailer)
         if "sha256:" + content_hash.hexdigest() != layer_digest:
             raise ValueError("OCI image compressed layer digest mismatch")
         if "sha256:" + expanded_hash.hexdigest() != diff_id:
