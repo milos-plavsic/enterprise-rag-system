@@ -84,7 +84,7 @@ def test_dpkg_probe_uses_standard_status_database_for_all_debian_candidates() ->
     assert 'status.d/libsqlite3-0' not in runtime_step
     assert 'line.startswith("Version:")' in runtime_step
     assert 'line.startswith("Status:")' in runtime_step
-    assert 'package_state=="install ok installed"' in runtime_step
+    assert 'state=="install ok installed"' in runtime_step
 
 
 def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> None:
