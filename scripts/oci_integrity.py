@@ -207,9 +207,9 @@ def verify_oci_archive(
             with stream:
                 hashed_stream = _HashingReader(stream, content_hash)
                 try:
-                    decompressor = zstandard.ZstdDecompressor(
-                        max_window_size=MAX_LAYER_BYTES // 1024
-                    )
+                    # Keep libzstd's conservative 128 MiB default window cap;
+                    # do not let an untrusted frame request unbounded decoder memory.
+                    decompressor = zstandard.ZstdDecompressor()
                     with decompressor.stream_reader(
                         hashed_stream,
                         read_size=1_048_576,
