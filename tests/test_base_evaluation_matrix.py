@@ -92,7 +92,8 @@ def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> 
     assert 'docker save "$CANDIDATE" --output evaluation/image.tar' in workflow
     assert "scripts/image_identity.py" in workflow
     assert "image: docker-archive:evaluation/image.tar" in workflow
-    assert "--scanner-reference docker-archive:evaluation/image.tar" in workflow
+    assert workflow.count("--provenance=false --load") == 3
+    assert "--scanner-reference evaluation/image.tar" in workflow
     assert "evaluation/image.tar evaluation/image-identity.json" in workflow
     assert "if: steps.identity.outcome == 'success'" in workflow
     assert 'IDENTITY: ${{ steps.identity.outcome }}' in workflow
