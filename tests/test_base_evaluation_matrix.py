@@ -71,3 +71,28 @@ def test_all_six_matrix_candidates_are_required_by_branch_protection() -> None:
     for check in policy["required_status_checks"]["checks"]:
         if check["context"].startswith("Evaluate "):
             assert check["app_id"] == 15368
+
+
+
+def test_dpkg_probe_uses_standard_status_database_for_all_debian_candidates() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    runtime_step = workflow.split("id: runtime", 1)[1].split(
+        "- name: Exercise identical deployment smoke", 1
+    )[0]
+
+    assert 'Path("/var/lib/dpkg/status").read_text()' in runtime_step
+    assert 'status.d/libsqlite3-0' not in runtime_step
+    assert 'line.startswith("Version:")' in runtime_step
+    assert 'line.startswith("Status:")' in runtime_step
+    assert 'package_state=="install ok installed"' in runtime_step
+
+
+def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert 'docker save "$CANDIDATE" --output evaluation/image.tar' in workflow
+    assert "scripts/image_identity.py" in workflow
+    assert "evaluation/image.tar evaluation/image-identity.json" in workflow
+    assert "if: steps.identity.outcome == 'success'" in workflow
+    assert 'IDENTITY: ${{ steps.identity.outcome }}' in workflow
+    assert '"IDENTITY"' in workflow
+    assert "evaluation/image.tar" in workflow
