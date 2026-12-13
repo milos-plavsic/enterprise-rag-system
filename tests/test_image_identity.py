@@ -276,25 +276,25 @@ def test_archive_identity_enforces_total_archive_size_limit(tmp_path, monkeypatc
 def test_identity_binds_grype_archive_source_to_expected_image_config(tmp_path):
     archive = archive_identity(docker_archive(tmp_path), REF)
     scan = report()
-    scan["source"]["target"]["userInput"] = "docker-archive:evaluation/image.tar"
+    scan["source"]["target"]["userInput"] = "evaluation/image.tar"
 
     receipt = identity(
         build(),
         scan,
         REF,
         archive,
-        scanner_reference="docker-archive:evaluation/image.tar",
+        scanner_reference="evaluation/image.tar",
     )
 
     assert receipt["image_reference"] == REF
-    assert receipt["scanner_image_reference"] == "docker-archive:evaluation/image.tar"
+    assert receipt["scanner_image_reference"] == "evaluation/image.tar"
     assert receipt["config_digest"] == CONFIG
 
 
 def test_identity_rejects_unexpected_archive_scanner_reference(tmp_path):
     archive = archive_identity(docker_archive(tmp_path), REF)
     scan = report()
-    scan["source"]["target"]["userInput"] = "docker-archive:other.tar"
+    scan["source"]["target"]["userInput"] = "other.tar"
 
     with pytest.raises(ValueError, match="unexpected image reference"):
         identity(
@@ -302,5 +302,5 @@ def test_identity_rejects_unexpected_archive_scanner_reference(tmp_path):
             scan,
             REF,
             archive,
-            scanner_reference="docker-archive:evaluation/image.tar",
+            scanner_reference="evaluation/image.tar",
         )
