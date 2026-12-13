@@ -98,7 +98,7 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
         "size": len(layer_bytes) + (1 if mutation == "incorrect_layer_size" else 0),
     }
     if mutation == "unsupported_compression":
-        layer_descriptor["mediaType"] = "application/vnd.oci.image.layer.v1.tar+zstd"
+        layer_descriptor["mediaType"] = "application/vnd.oci.image.layer.v1.tar+lz4"
     image_manifest = as_json({
         "schemaVersion": 1 if mutation == "wrong_manifest_schema" else 2,
         "mediaType": ("application/x-malformed" if mutation == "wrong_manifest_media_type"
