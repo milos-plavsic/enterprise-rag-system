@@ -221,7 +221,7 @@ jobs:
             echo "::error::Candidate build/evidence collection failed (outcome=$BUILD)."
             exit 1
           }
-          for stage in RUNTIME SMOKE IDENTITY GATE; do
+          for stage in RUNTIME SMOKE GATE; do
             value="${!stage}"
             if [[ -z "$value" || "$value" == skipped || "$value" == cancelled ]]; then
               echo "::error::Evaluation stage $stage did not run (outcome=$value)."
@@ -231,6 +231,10 @@ jobs:
               echo "::notice::Candidate rejected by $stage; negative result is retained in evaluation/outcomes.json."
             fi
           done
+          [[ "$IDENTITY" == success ]] || {
+            echo "::error::Candidate image identity binding failed (outcome=$IDENTITY)."
+            exit 1
+          }
           for stage in SCAN SBOM; do
             value="${!stage}"
             if [[ "$value" != success ]]; then
