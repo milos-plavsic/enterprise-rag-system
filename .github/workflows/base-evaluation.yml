@@ -207,6 +207,7 @@ jobs:
           RUNTIME: ${{ steps.runtime.outcome }}
           SMOKE: ${{ steps.smoke.outcome }}
           SCAN: ${{ steps.scan.outcome }}
+          IDENTITY: ${{ steps.identity.outcome }}
           GATE: ${{ steps.gate.outcome }}
           SBOM: ${{ steps.sbom.outcome }}
         run: |
