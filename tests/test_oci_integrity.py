@@ -96,7 +96,7 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     layer_descriptor = {
         "mediaType": ZSTD if compression == "zstd" else PLAIN if compression == "plain" else GZIP,
         "digest": ("sha256:not-a-digest" if mutation == "invalid_layer_digest"
-                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc", "truncated_zstd", "corrupt_zstd_checksum", "trailing_zstd", "oversized_zstd_window"}
+                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc", "truncated_zstd", "corrupt_zstd_checksum", "trailing_zstd"}
                   else digest(compressed)),
         "size": len(layer_bytes) + (1 if mutation == "incorrect_layer_size" else 0),
     }
@@ -174,7 +174,6 @@ def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
     "trailing_gzip",
     "truncated_gzip",
     "truncated_zstd",
-    "oversized_zstd_window",
     "corrupt_zstd_checksum",
     "trailing_zstd",
     "incorrect_diff_id",
@@ -227,4 +226,21 @@ def test_oci_rejects_aggregate_expanded_layer_budget_exceeded(tmp_path, monkeypa
     path, _ = candidate(tmp_path)
     monkeypatch.setattr(oci_integrity, "MAX_TOTAL_EXPANDED_BYTES", 1)
     with pytest.raises(ValueError, match="aggregate expanded OCI layers"):
+        archive_identity(path, TAG)
+
+
+
+def test_oci_rejects_zstd_window_above_safety_limit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    path, _ = candidate(tmp_path, compression="zstd")
+    monkeypatch.setattr(
+        oci_integrity.zstandard,
+        "get_frame_parameters",
+        lambda _header: SimpleNamespace(
+            window_size=oci_integrity.MAX_ZSTD_WINDOW_BYTES + 1
+        ),
+    )
+
+    with pytest.raises(ValueError, match="window exceeds safety limit"):
         archive_identity(path, TAG)
