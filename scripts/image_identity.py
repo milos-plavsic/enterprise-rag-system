@@ -264,6 +264,7 @@ def main() -> None:
         strict_json_loads(args.grype_report.read_bytes()),
         args.image_reference,
         archive_receipt,
+        args.scanner_reference,
     )
     args.output.write_text(
         json.dumps(receipt, indent=2, sort_keys=True) + "\n",
