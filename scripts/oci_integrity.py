@@ -205,11 +205,21 @@ def verify_oci_archive(
             if stream is None:
                 raise ValueError("unreadable OCI image layer")
             with stream:
+                # Inspect the frame header before decoding so even bindings with
+                # different max_window_size units cannot allocate an oversized window.
+                try:
+                    frame_header = stream.read(18)
+                    frame_parameters = zstandard.get_frame_parameters(frame_header)
+                except zstandard.ZstdError as exc:
+                    raise ValueError("invalid OCI zstd frame header") from exc
+                if frame_parameters.window_size > MAX_LAYER_BYTES:
+                    raise ValueError("OCI zstd frame window exceeds safety limit")
+                stream.seek(0)
                 hashed_stream = _HashingReader(stream, content_hash)
                 try:
-                    # Keep libzstd's conservative 128 MiB default window cap;
-                    # do not let an untrusted frame request unbounded decoder memory.
-                    decompressor = zstandard.ZstdDecompressor()
+                    decompressor = zstandard.ZstdDecompressor(
+                        max_window_size=MAX_LAYER_BYTES
+                    )
                     with decompressor.stream_reader(
                         hashed_stream,
                         read_size=1_048_576,
