@@ -23,6 +23,7 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 MAX_MANIFEST_BYTES = 1_048_576
 MAX_LAYER_COUNT = 128
 MAX_LAYER_BYTES = 1 << 30
+MAX_ZSTD_WINDOW_BYTES = 128 * 1024 * 1024
 MAX_EXPANDED_BYTES = 1 << 32
 MAX_ARCHIVE_BYTES = 8 << 30
 MAX_TOTAL_COMPRESSED_BYTES = 4 << 30
@@ -212,13 +213,13 @@ def verify_oci_archive(
                     frame_parameters = zstandard.get_frame_parameters(frame_header)
                 except zstandard.ZstdError as exc:
                     raise ValueError("invalid OCI zstd frame header") from exc
-                if frame_parameters.window_size > MAX_LAYER_BYTES:
+                if frame_parameters.window_size > MAX_ZSTD_WINDOW_BYTES:
                     raise ValueError("OCI zstd frame window exceeds safety limit")
                 stream.seek(0)
                 hashed_stream = _HashingReader(stream, content_hash)
                 try:
                     decompressor = zstandard.ZstdDecompressor(
-                        max_window_size=MAX_LAYER_BYTES
+                        max_window_size=MAX_ZSTD_WINDOW_BYTES
                     )
                     with decompressor.stream_reader(
                         hashed_stream,
