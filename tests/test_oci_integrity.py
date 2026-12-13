@@ -7,12 +7,14 @@ import json
 import tarfile
 
 import pytest
+import zstandard
 
 import scripts.oci_integrity as oci_integrity
 from scripts.image_identity import archive_identity
 
 TAG = "rag-candidate:review"
 GZIP = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+ZSTD = "application/vnd.oci.image.layer.v1.tar+zstd"
 PLAIN = "application/vnd.oci.image.layer.v1.tar"
 
 
@@ -42,7 +44,13 @@ def member(archive, name, content):
 
 def candidate(tmp_path, mutation=None, compression="gzip"):
     plain = tar_layer()
-    compressed = gzip.compress(plain, mtime=0) if compression == "gzip" else plain
+    compressed = (
+        gzip.compress(plain, mtime=0)
+        if compression == "gzip"
+        else zstandard.ZstdCompressor(write_checksum=True).compress(plain)
+        if compression == "zstd"
+        else plain
+    )
     layer_name = "blobs/sha256/" + digest(compressed).split(":")[1]
     layer_bytes = compressed
     if mutation == "modified_layer_blob":
@@ -60,6 +68,15 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     if mutation == "truncated_gzip":
         layer_bytes = compressed[:-3]
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
+    if mutation == "truncated_zstd":
+        layer_bytes = compressed[:-3]
+        layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
+    if mutation == "corrupt_zstd_checksum":
+        layer_bytes = compressed[:-1] + bytes([compressed[-1] ^ 0xFF])
+        layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
+    if mutation == "trailing_zstd":
+        layer_bytes = compressed + b"untrusted-extra-bytes"
+        layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
 
     diff_id = digest(plain)
     if mutation == "incorrect_diff_id":
@@ -74,9 +91,9 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     config_name = digest(config)[7:] + ".json"
 
     layer_descriptor = {
-        "mediaType": PLAIN if compression == "plain" else GZIP,
+        "mediaType": ZSTD if compression == "zstd" else PLAIN if compression == "plain" else GZIP,
         "digest": ("sha256:not-a-digest" if mutation == "invalid_layer_digest"
-                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc"}
+                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc", "truncated_zstd", "corrupt_zstd_checksum", "trailing_zstd"}
                   else digest(compressed)),
         "size": len(layer_bytes) + (1 if mutation == "incorrect_layer_size" else 0),
     }
@@ -136,7 +153,7 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     return path, manifest_digest
 
 
-@pytest.mark.parametrize("compression", ["gzip", "plain"])
+@pytest.mark.parametrize("compression", ["gzip", "plain", "zstd"])
 def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
     path, expected_manifest = candidate(tmp_path, compression=compression)
     receipt = archive_identity(path, TAG)
@@ -153,6 +170,9 @@ def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
     "invalid_index_digest",
     "trailing_gzip",
     "truncated_gzip",
+    "truncated_zstd",
+    "corrupt_zstd_checksum",
+    "trailing_zstd",
     "incorrect_diff_id",
     "missing_diff_id",
     "incorrect_layer_size",
