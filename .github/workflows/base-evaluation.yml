@@ -160,7 +160,7 @@ jobs:
         run: |
           set -euo pipefail
           cp "$SCAN" evaluation/grype.json
-          printf '{}\\n' > evaluation/build-metadata.json
+          printf '%s\n' '{}' > evaluation/build-metadata.json
           python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference docker-archive:evaluation/image.tar 2>&1 | tee evaluation/identity.log
       - name: Evaluate existing policy against identity-bound scan
         id: gate
