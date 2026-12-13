@@ -94,7 +94,7 @@ jobs:
           start=$(date +%s)
           if [[ "$BASE_TAG" == current ]]; then
             sed -n '2p' Dockerfile > evaluation/resolved-base.txt
-            docker build --platform linux/amd64 --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker buildx build --platform linux/amd64 --provenance=false --load --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           elif [[ -n "$RUNTIME_BASE_TAG" ]]; then
             docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
             build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
@@ -103,13 +103,13 @@ jobs:
             runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
             [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
             printf 'build=%s\\nruntime=%s\\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
-            docker build --platform linux/amd64 --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           else
             docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
             base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
             [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
             printf '%s\\n' "$base" > evaluation/resolved-base.txt
-            docker build --platform linux/amd64 --build-arg "BASE=$base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           fi
           echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
           docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
@@ -161,7 +161,7 @@ jobs:
           set -euo pipefail
           cp "$SCAN" evaluation/grype.json
           printf '%s\n' '{}' > evaluation/build-metadata.json
-          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference docker-archive:evaluation/image.tar 2>&1 | tee evaluation/identity.log
+          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference evaluation/image.tar 2>&1 | tee evaluation/identity.log
       - name: Evaluate existing policy against identity-bound scan
         id: gate
         if: steps.identity.outcome == 'success'
