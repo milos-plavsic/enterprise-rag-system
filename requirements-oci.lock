@@ -1,0 +1,6 @@
+# Optional dependency for verifying zstd-compressed OCI image layers.
+# Only Linux x86_64 CPython 3.11-3.13 wheels are used by CI.
+zstandard==0.25.0 \
+    --hash=sha256:9300d02ea7c6506f00e627e287e0492a5eb0371ec1670ae852fefffa6164b072 \
+    --hash=sha256:5a56ba0db2d244117ed744dfa8f6f5b366e14148e00de44723413b2f3938a902 \
+    --hash=sha256:8e735494da3db08694d26480f1493ad2cf86e99bdd53e8e9771b2752a5c0246a
