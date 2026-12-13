@@ -147,7 +147,7 @@ jobs:
         continue-on-error: true
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
         with:
-          image: ${{ env.CANDIDATE }}
+          image: docker-archive:evaluation/image.tar
           severity-cutoff: high
           fail-build: false
           output-format: json
@@ -161,7 +161,7 @@ jobs:
           set -euo pipefail
           cp "$SCAN" evaluation/grype.json
           printf '{}\\n' > evaluation/build-metadata.json
-          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json 2>&1 | tee evaluation/identity.log
+          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference docker-archive:evaluation/image.tar 2>&1 | tee evaluation/identity.log
       - name: Evaluate existing policy against identity-bound scan
         id: gate
         if: steps.identity.outcome == 'success'
