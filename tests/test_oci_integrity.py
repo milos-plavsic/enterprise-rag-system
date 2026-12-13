@@ -47,7 +47,7 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     compressed = (
         gzip.compress(plain, mtime=0)
         if compression == "gzip"
-        else zstandard.ZstdCompressor(write_checksum=True).compress(plain)
+        else zstandard.ZstdCompressor(write_checksum=True, write_content_size=False).compress(plain)
         if compression == "zstd"
         else plain
     )
@@ -71,6 +71,9 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     if mutation == "truncated_zstd":
         layer_bytes = compressed[:-3]
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
+    if mutation == "oversized_zstd_window":
+        layer_bytes = compressed[:5] + b"\\xf8" + compressed[6:]
+        layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
     if mutation == "corrupt_zstd_checksum":
         layer_bytes = compressed[:-1] + bytes([compressed[-1] ^ 0xFF])
         layer_name = "blobs/sha256/" + digest(layer_bytes).split(":")[1]
@@ -93,7 +96,7 @@ def candidate(tmp_path, mutation=None, compression="gzip"):
     layer_descriptor = {
         "mediaType": ZSTD if compression == "zstd" else PLAIN if compression == "plain" else GZIP,
         "digest": ("sha256:not-a-digest" if mutation == "invalid_layer_digest"
-                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc", "truncated_zstd", "corrupt_zstd_checksum", "trailing_zstd"}
+                  else digest(layer_bytes) if mutation in {"trailing_gzip", "truncated_gzip", "corrupt_gzip_crc", "truncated_zstd", "corrupt_zstd_checksum", "trailing_zstd", "oversized_zstd_window"}
                   else digest(compressed)),
         "size": len(layer_bytes) + (1 if mutation == "incorrect_layer_size" else 0),
     }
@@ -171,6 +174,7 @@ def test_real_rootfs_content_is_bound_to_oci_manifest(tmp_path, compression):
     "trailing_gzip",
     "truncated_gzip",
     "truncated_zstd",
+    "oversized_zstd_window",
     "corrupt_zstd_checksum",
     "trailing_zstd",
     "incorrect_diff_id",
