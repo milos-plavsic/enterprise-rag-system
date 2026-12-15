@@ -60,8 +60,6 @@ def investigation(report: dict, identity: dict, raw_sha256: str, generator_sha25
         severity = vulnerability["severity"].lower()
         if severity not in {"negligible", "low", "medium", "high", "critical", "unknown"}:
             raise ValueError("unrecognized scanner severity")
-        if severity not in {"high", "critical", "unknown"}:
-            continue
         ident = vulnerability["id"]
         if not isinstance(ident, str) or not ident.strip():
             raise ValueError("missing vulnerability identifier")
