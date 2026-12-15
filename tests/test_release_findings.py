@@ -77,9 +77,9 @@ def sbom():
 def dockerfile_raw():
     p = policy()
     return (
-        "# syntax=docker/dockerfile:1\\n"
-        f"FROM {p['base_images']['build']} AS build\\n"
-        f"FROM {p['base_images']['runtime']} AS runtime\\n"
+        "# syntax=docker/dockerfile:1\n"
+        f"FROM {p['base_images']['build']} AS build\n"
+        f"FROM {p['base_images']['runtime']} AS runtime\n"
     ).encode()
 
 
