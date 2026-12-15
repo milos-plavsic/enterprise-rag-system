@@ -9,12 +9,12 @@
     "type": "apk",
     "upstream": "OpenSSL 3.5.10",
     "origin": "openssl",
-    "branch": "v3.24",
+    "branch": "v3.25",
     "repository": "main",
     "architecture": "x86_64"
   },
   "reviewed_against": "https://www.openssl-library.org/news/openssl-3.5-notes/",
-  "alpine_repository": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/",
+  "alpine_repository": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/",
   "fixed_cves": [
     "CVE-2026-35190",
     "CVE-2026-84785",
@@ -39,9 +39,9 @@
         "busybox-binsh",
         "ssl_client"
       ],
-      "version": "1.37.0-r32",
+      "version": "1.38.0-r9",
       "type": "apk",
-      "branch": "v3.24",
+      "branch": "v3.25",
       "repository": "main",
       "architecture": "x86_64",
       "fixed_cves": [
