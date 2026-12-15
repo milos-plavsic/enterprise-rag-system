@@ -52,7 +52,7 @@ def test_grouped_manifest_bound_investigation_is_deterministic():
     assert first["version"] == 1
     assert GENERATOR in first["tooling"]
     assert len(first["statements"]) == 2
-    statement = first["statements"][0]
+    statement = next(row for row in first["statements"] if row["vulnerability"]["name"] == "CVE-2026-124709")
     assert statement["timestamp"] == STAMP
     assert statement["status"] == "under_investigation"
     assert statement["products"] == [{"@id": PRODUCT, "hashes": {"sha-256": "b" * 64}}]
