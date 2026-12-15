@@ -84,10 +84,14 @@ jobs:
           docker run "${common[@]}" \
             --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
             "$validator" metaschema /schema.json
-          docker run "${common[@]}" \
-            --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
-            --mount "type=bind,src=$PWD/rag-investigation.openvex.json,dst=/vex.json,readonly" \
-            "$validator" validate --format-assertion /schema.json /vex.json
+          if [ -s rag-investigation.openvex.json ]; then
+            docker run "${common[@]}" \
+              --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
+              --mount "type=bind,src=$PWD/rag-investigation.openvex.json,dst=/vex.json,readonly" \
+              "$validator" validate --format-assertion /schema.json /vex.json
+          else
+            echo "No scanner findings; no investigation VEX document is emitted."
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rag-vex-investigation-${{ github.sha }}
@@ -95,7 +99,7 @@ jobs:
             rag-build-metadata.json
             rag-image-identity.json
             rag-investigation.openvex.json
-          if-no-files-found: error
+          if-no-files-found: warn
       - name: Secondary vulnerability scan of the saved candidate
         run: bash scripts/trivy_image_scan.sh "$PWD/rag-image.tar" rag-trivy.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
