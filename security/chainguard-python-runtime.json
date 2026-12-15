@@ -45,7 +45,7 @@
       "version": "3.15.3_git20261211-r0",
       "type": "apk",
       "justification": "vulnerable_code_not_in_execute_path",
-      "evidence": "The application source contains no call to ssl.get_server_certificate; the runtime evidence independently verifies this source condition.",
+      "evidence": "The application and installed dependency Python sources contain no call to ssl.get_server_certificate; the runtime evidence hashes both source inventories and verifies this condition.",
       "purl_package": "python-3.15-runtime",
       "scanner_packages": [
         "python-3.15",
@@ -65,7 +65,8 @@
     "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
     "https://images.chainguard.dev/directory/image/python/sbom",
     "https://www.cve.org/CVERecord?id=CVE-2026-19552",
-    "https://www.cve.org/CVERecord?id=CVE-2026-119586"
+    "https://www.cve.org/CVERecord?id=CVE-2026-119586",
+    "https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/"
   ],
   "issued_at": "2026-12-08T00:00:00Z",
   "author": "https://github.com/milos-plavsic",
