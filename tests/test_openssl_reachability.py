@@ -10,8 +10,8 @@ from scripts.openssl_reachability import (
 def observations(**overrides):
     values = {
         "consumers": [
-            {"path": "/usr/local/lib/python3.13/lib-dynload/_ssl.cpython-313-x86_64-linux-gnu.so"},
-            {"path": "/usr/local/lib/python3.13/lib-dynload/_hashlib.cpython-313-x86_64-linux-gnu.so"},
+            {"path": "/usr/local/lib/python3.15/lib-dynload/_ssl.cpython-315-x86_64-linux-musl.so"},
+            {"path": "/usr/local/lib/python3.15/lib-dynload/_hashlib.cpython-315-x86_64-linux-musl.so"},
         ],
         "cryptography_maps": [],
         "markers": {name: [] for name in SOURCE_MARKERS},
