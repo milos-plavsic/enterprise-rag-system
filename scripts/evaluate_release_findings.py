@@ -1,7 +1,7 @@
-"""Account for every recognized scanner finding and apply exact release evidence.
+"""Account for every recognized scanner finding against the pinned minimal runtime.
 
-Only explicitly evidenced package scopes can be resolved. Findings at every
-recognized severity remain in the receipt; all other findings fail closed.
+Only exact, source-reviewed CPython fixes and narrowly scoped not-affected
+dispositions are accepted. All other findings fail closed.
 """
 from __future__ import annotations
 
@@ -17,14 +17,9 @@ else:
     from strict_json import loads as strict_json_loads
 
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-EXPECTED_OPENSSL_CVES = frozenset({
-    "CVE-2026-35190", "CVE-2026-84785", "CVE-2026-84786",
-    "CVE-2026-88822", "CVE-2026-88823", "CVE-2026-95691",
-    "CVE-2026-95692", "CVE-2026-107493", "CVE-2026-107494",
-    "CVE-2026-107496", "CVE-2026-120666", "CVE-2026-121482",
-    "CVE-2026-124709",
-})
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\\Z")
+PACKAGE_TYPES = {"apk", "wolfi"}
+PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
 
 
 def severity(value: object) -> str:
@@ -33,57 +28,121 @@ def severity(value: object) -> str:
     return value.lower()
 
 
-def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
+def _sbom_packages(sbom: dict) -> set[tuple[str, str]]:
+    packages = sbom.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("SPDX SBOM packages missing")
+    result = set()
+    for package in packages:
+        if not isinstance(package, dict):
+            raise ValueError("invalid SPDX package entry")
+        name, version = package.get("name"), package.get("versionInfo")
+        if isinstance(name, str) and isinstance(version, str):
+            result.add((name, version))
+    return result
+
+
+def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[str, str]]]:
     if policy.get("schema") != 1 or evidence.get("schema") != 1:
         raise ValueError("unsupported evidence or policy schema")
-    component = policy.get("component")
-    expected_component = {
-        "packages": ["libcrypto3", "libssl3"],
-        "version": "3.5.10-r0",
-        "type": "apk",
-        "upstream": "OpenSSL 3.5.10",
-        "origin": "openssl",
-        "branch": "v3.25",
-        "repository": "main",
-        "architecture": "x86_64",
+
+    expected_base_images = {
+        "build": "cgr.dev/chainguard/python:latest-dev@sha256:debc96cee31cdff9b5b26fb8cc95c5bf7ebcd3ed13ec8f4f04d010ade64ef4e6",
+        "runtime": "cgr.dev/chainguard/python:latest@sha256:dd08a27c51a87d7a29f8c77c7795828a97f642bcd230359419e8e7e46ca1a2fd",
     }
-    if component != expected_component:
-        raise ValueError("OpenSSL package scope differs from the reviewed Alpine release")
-    if policy.get("reviewed_against") != "https://www.openssl-library.org/news/openssl-3.5-notes/":
-        raise ValueError("unexpected upstream release-note source")
-    if policy.get("alpine_repository") != "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/":
-        raise ValueError("unexpected Alpine repository")
-    fixed = policy.get("fixed_cves")
-    if not isinstance(fixed, list) or set(fixed) != EXPECTED_OPENSSL_CVES or len(fixed) != len(EXPECTED_OPENSSL_CVES):
-        raise ValueError("fixed CVE set must match the complete OpenSSL 3.5.10 release-note scope")
-    for cve in fixed:
-        if not isinstance(cve, str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cve):
-            raise ValueError("invalid fixed CVE identifier")
-    if evidence.get("runtime_python") != "3.15.3" or evidence.get("runtime_pip") != "26.3.1" or evidence.get("runtime_setuptools") != "84.2.1":
-        raise ValueError("runtime Python or packaging-tool versions differ from the reviewed patched releases")
-    additional = evidence.get("additional_packages")
-    if not isinstance(additional, dict) or additional.get("sqlite-libs") != "3.54.1-r0":
-        raise ValueError("runtime SQLite package evidence does not match the exact Alpine v3.25 release")
-    if evidence.get("removed_packages") != ["busybox", "busybox-binsh", "ssl_client"]:
-        raise ValueError("runtime evidence does not prove removal of all BusyBox applet packages")
-    if any(name in additional for name in ("busybox", "busybox-binsh", "ssl_client")):
-        raise ValueError("BusyBox applet package remains in runtime package evidence")
-    if policy.get("additional_fixed_components", []) != []:
-        raise ValueError("unexpected additional fixed-component dispositions")
-    packages = component["packages"]
-    runtime_packages = evidence.get("packages")
-    if not isinstance(runtime_packages, dict) or any(runtime_packages.get(name) != component["version"] for name in packages):
-        raise ValueError("runtime package evidence does not match the exact Alpine OpenSSL package pair")
-    if not isinstance(evidence.get("openssl"), str) or not evidence["openssl"].startswith("OpenSSL 3.5.10 "):
-        raise ValueError("runtime OpenSSL library version does not match 3.5.10")
+    if policy.get("base_images") != expected_base_images:
+        raise ValueError("base image digests differ from the reviewed Chainguard images")
+
+    expected_runtime_packages = {
+        "python-3.15-runtime": "3.15.3_git20261211-r0",
+        "openssl-4.0-libcrypto": "4.0.4-r4",
+        "openssl-4.0-libssl": "4.0.4-r4",
+        "sqlite-libs": "3.55.0-r0",
+        "ca-certificates-bundle": "20261118-r0",
+    }
+    if policy.get("runtime_packages") != expected_runtime_packages:
+        raise ValueError("runtime package policy differs from the reviewed SBOM package set")
+
+    packages = _sbom_packages(sbom)
+    for name, version in expected_runtime_packages.items():
+        if (name, version) not in packages:
+            raise ValueError(f"runtime SBOM does not contain exact package {name}={version}")
+    source_commit = policy.get("python_source_commit")
+    if not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("Python source commit missing from policy")
+    if ("cpython", source_commit) not in packages:
+        raise ValueError("runtime SBOM does not bind the Python package to the reviewed CPython source commit")
+
+    forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
+    present_forbidden = sorted(name for name, _ in packages if name.lower() in forbidden_packages)
+    if present_forbidden:
+        raise ValueError("runtime SBOM contains build or shell packages: " + ", ".join(present_forbidden))
+
+    invariants = evidence.get("invariants")
+    required_invariants = {
+        "sqlite_cli_absent", "sqlite_runtime_patched", "openssl_runtime_verified",
+        "system_openssl_mapped", "ca_trust_available", "no_shell",
+        "no_package_manager", "no_busybox", "no_pip", "no_setuptools",
+        "runtime_user_nonroot", "ssl_get_server_certificate_not_in_execute_path",
+    }
+    if not isinstance(invariants, dict) or any(invariants.get(name) is not True for name in required_invariants):
+        raise ValueError("runtime hardening invariants are incomplete")
+    if evidence.get("runtime_python") != "3.15.3":
+        raise ValueError("runtime Python version differs from the pinned source release")
+    if not isinstance(evidence.get("runtime_openssl"), str) or not evidence["runtime_openssl"].startswith("OpenSSL 4.0.4 "):
+        raise ValueError("runtime OpenSSL version differs from the reviewed runtime")
+    if evidence.get("runtime_sqlite") != "3.55.0":
+        raise ValueError("runtime SQLite version differs from the reviewed runtime")
+    if evidence.get("runtime_uid") != 65532 or evidence.get("runtime_gid") != 65532:
+        raise ValueError("runtime user differs from the Chainguard nonroot identity")
+    if evidence.get("stdlib_security_paths", {}).get("ssl_get_server_certificate_absent") is not True:
+        raise ValueError("application source does not prove the ssl.get_server_certificate path absent")
     source_digest = evidence.get("source_tree_sha256")
     if not isinstance(source_digest, str) or not DIGEST.fullmatch(source_digest):
         raise ValueError("runtime source digest missing")
+
+    fixed = policy.get("fixed_cves")
+    if not isinstance(fixed, list) or not fixed:
+        raise ValueError("Python fixed-CVE scope missing")
+    fixed_ids = set()
+    for item in fixed:
+        if not isinstance(item, dict) or item.get("package") not in PYTHON_PACKAGE_NAMES:
+            raise ValueError("invalid Python fixed-CVE package scope")
+        if item.get("version") != "3.15.3_git20261211-r0" or item.get("type") not in PACKAGE_TYPES:
+            raise ValueError("Python fixed-CVE scope is not bound to the exact runtime package")
+        if not isinstance(item.get("id"), str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", item["id"]):
+            raise ValueError("invalid Python fixed-CVE identifier")
+        if not isinstance(item.get("reviewed_against"), str) or "docs.python.org/3.15/" not in item["reviewed_against"]:
+            raise ValueError("Python fix lacks official 3.15 release evidence")
+        if item["id"] in fixed_ids:
+            raise ValueError("duplicate Python fixed-CVE entry")
+        fixed_ids.add(item["id"])
+
+    not_affected = policy.get("not_affected_cves")
+    if not isinstance(not_affected, list):
+        raise ValueError("not-affected CVE scope missing")
+    not_affected_ids = set()
+    for item in not_affected:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError("invalid not-affected CVE entry")
+        if item["id"] in not_affected_ids or item["id"] in fixed_ids:
+            raise ValueError("duplicate or conflicting CVE disposition")
+        not_affected_ids.add(item["id"])
+        if item.get("justification") not in {"vulnerable_code_not_in_execute_path", "vulnerable_code_not_present"}:
+            raise ValueError("unsupported not-affected justification")
+        if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
+            raise ValueError("not-affected disposition lacks evidence")
+        if item.get("version") not in {"3.15.3_git20261211-r0", "3.55.0-r0"}:
+            raise ValueError("not-affected disposition has an unreviewed package version")
+
     for field in ("issued_at", "author", "role"):
         value = policy.get(field)
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"policy issuer metadata missing: {field}")
-    return policy, set(packages)
+    reviewed = policy.get("reviewed_against")
+    if not isinstance(reviewed, list) or not reviewed or any(not isinstance(x, str) or not x.startswith("https://") for x in reviewed):
+        raise ValueError("policy review sources missing")
+    return policy, packages
 
 
 def _grype_rows(report: dict) -> list[dict]:
@@ -95,10 +154,9 @@ def _grype_rows(report: dict) -> list[dict]:
     rows = []
     for match in matches:
         vuln, pkg = match["vulnerability"], match["artifact"]
-        sev = severity(vuln["severity"])
         rows.append({
-                "scanner": "grype", "id": vuln["id"], "severity": sev,
-                "package": pkg["name"], "version": pkg["version"], "type": pkg["type"],
+            "scanner": "grype", "id": vuln["id"], "severity": severity(vuln["severity"]),
+            "package": pkg["name"], "version": pkg["version"], "type": pkg["type"],
         })
     return rows
 
@@ -116,18 +174,27 @@ def _trivy_rows(report: dict) -> list[dict]:
             continue
         if not isinstance(vulnerabilities, list):
             raise ValueError("invalid Trivy vulnerabilities")
-        package_type = "apk" if result.get("Class") == "os-pkgs" and result.get("Type") == "alpine" else str(result.get("Type"))
+        package_type = "apk" if result.get("Class") == "os-pkgs" and result.get("Type") in {"alpine", "wolfi"} else str(result.get("Type"))
         for vuln in vulnerabilities:
-            sev = severity(vuln["Severity"])
             rows.append({
-                    "scanner": "trivy", "id": vuln["VulnerabilityID"], "severity": sev,
-                    "package": vuln["PkgName"], "version": vuln["InstalledVersion"], "type": package_type,
+                "scanner": "trivy", "id": vuln["VulnerabilityID"], "severity": severity(vuln["Severity"]),
+                "package": vuln["PkgName"], "version": vuln["InstalledVersion"], "type": package_type,
             })
     return rows
 
 
-def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: dict) -> dict:
-    policy, packages = _policy(policy, evidence)
+def _match_scope(row: dict, scope: dict) -> bool:
+    packages = scope.get("packages", [scope.get("package")])
+    return (
+        row["id"] == scope.get("id")
+        and row["package"] in packages
+        and row["version"] == scope.get("version")
+        and row["type"] in PACKAGE_TYPES
+    )
+
+
+def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: dict, sbom: dict) -> dict:
+    policy, _ = _policy(policy, evidence, sbom)
     config = identity.get("config_digest")
     manifest = identity.get("manifest_digest")
     if not isinstance(config, str) or not DIGEST.fullmatch(config):
@@ -141,31 +208,28 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
     if trivy.get("Metadata", {}).get("ImageID") != config:
         raise ValueError("Trivy identity mismatch")
 
-    sqlite_ok = (
-        evidence.get("invariants", {}).get("sqlite_cli_absent") is True
-        and evidence.get("invariants", {}).get("sqlite_runtime_patched") is True
-    )
     resolved, unresolved = [], []
+    scopes = policy["fixed_cves"] + policy["not_affected_cves"]
     for row in _grype_rows(grype) + _trivy_rows(trivy):
-        exact_sqlite = (row["id"], row["package"], row["version"], row["type"]) == (
-            "CVE-2026-119586", "sqlite-libs", "3.54.1-r0", "apk"
-        )
-        exact_openssl = (
-            row["id"] in policy["fixed_cves"]
-            and row["package"] in packages
-            and row["version"] == policy["component"]["version"]
-            and row["type"] == policy["component"]["type"]
-        )
-        if exact_sqlite and sqlite_ok:
-            resolved.append({**row, "disposition": "not_affected", "evidence": "sqlite_cli_absent_and_runtime_patched"})
-        elif exact_openssl:
-            resolved.append({
-                **row,
-                "disposition": "fixed",
-                "evidence": "OpenSSL 3.5.10 official release notes and exact Alpine v3.25 package identity",
-            })
-        else:
+        matched = next((scope for scope in scopes if _match_scope(row, scope)), None)
+        if matched is None:
             unresolved.append(row)
+            continue
+        disposition = "fixed" if matched in policy["fixed_cves"] else "not_affected"
+        if disposition == "not_affected" and matched["id"] == "CVE-2026-19552":
+            if evidence["invariants"]["ssl_get_server_certificate_not_in_execute_path"] is not True:
+                unresolved.append(row)
+                continue
+        if disposition == "not_affected" and matched["id"] == "CVE-2026-119586":
+            if evidence["invariants"]["sqlite_cli_absent"] is not True:
+                unresolved.append(row)
+                continue
+        resolved.append({
+            **row,
+            "disposition": disposition,
+            "justification": matched.get("justification"),
+            "evidence": matched.get("evidence", matched.get("reviewed_against")),
+        })
 
     return {
         "schema": 1,
@@ -180,82 +244,75 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
 def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str) -> dict:
     if not DIGEST.fullmatch(policy_sha256) or not DIGEST.fullmatch(generator_sha256):
         raise ValueError("invalid policy or generator digest")
-    policy, packages = _policy(policy, evidence)
     manifest = identity.get("manifest_digest")
     if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
         raise ValueError("invalid manifest digest")
     product_id = identity.get("product_id")
     if not isinstance(product_id, str) or not product_id.startswith("https://github.com/") or not product_id.endswith("/" + manifest.split(":", 1)[1]):
         raise ValueError("invalid product identifier")
-    fixed_scopes = [
-        (cve, policy["component"]["packages"], policy["component"]["version"])
-        for cve in sorted(policy["fixed_cves"])
-    ]
-    stable = "|".join([
+
+    doc_hash = hashlib.sha256("|".join([
         manifest, policy_sha256, evidence["source_tree_sha256"], generator_sha256,
-    ]).encode()
-    doc_hash = hashlib.sha256(stable).hexdigest()
-    timestamp, author, role = policy["issued_at"], policy["author"], policy["role"]
+    ]).encode()).hexdigest()
     statements = []
-    for cve, scoped_packages, scoped_version in fixed_scopes:
-        product = {
-            "@id": product_id,
-            "hashes": {"sha-256": manifest.split(":", 1)[1]},
-            "subcomponents": [
-                {
-                    "@id": f"pkg:apk/alpine/{package}@{scoped_version}?arch=x86_64",
-                    "identifiers": {
-                        "purl": f"pkg:apk/alpine/{package}@{scoped_version}?arch=x86_64"
-                    },
-                }
-                for package in sorted(scoped_packages)
-            ],
-        }
-        statements.append({
+    scopes = [(item, "fixed") for item in policy["fixed_cves"]] + [
+        (item, "not_affected") for item in policy["not_affected_cves"]
+    ]
+    for scope, status in scopes:
+        packages = scope.get("packages", [scope.get("package")])
+        purls = [
+            f"pkg:apk/wolfi/{package}@{scope['version']}?arch=x86_64"
+            for package in sorted(packages)
+        ]
+        statement = {
             "vulnerability": {
-                "@id": "https://www.cve.org/CVERecord?id=" + cve,
-                "name": cve,
+                "@id": "https://www.cve.org/CVERecord?id=" + scope["id"],
+                "name": scope["id"],
             },
-            "timestamp": timestamp,
-            "products": [product],
-            "status": "fixed",
+            "timestamp": policy["issued_at"],
+            "products": [{
+                "@id": product_id,
+                "hashes": {"sha-256": manifest.split(":", 1)[1]},
+                "subcomponents": [
+                    {"@id": purl, "identifiers": {"purl": purl}}
+                    for purl in purls
+                ],
+            }],
+            "status": status,
             "impact_statement": (
-                "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.25/main/x86_64 "
-                + policy["component"]["version"] + "."
+                "Fixed by the reviewed CPython 3.15.3 source release."
+                if status == "fixed" else scope["evidence"]
             ),
             "status_notes": (
-                "Fixed-release evidence is bound to the exact runtime package scope, "
-                "the verified OCI manifest, and the application source digest. "
-                f"Policy sha256:{policy_sha256.split(':', 1)[1]}; source {evidence['source_tree_sha256']}."
+                "Disposition is bound to the exact runtime SBOM, OCI manifest, "
+                f"and application source digest. Policy sha256:{policy_sha256.split(':', 1)[1]}; "
+                f"source {evidence['source_tree_sha256']}."
             ),
-        })
+        }
+        if status == "not_affected":
+            statement["justification"] = scope["justification"]
+        statements.append(statement)
+
     return {
         "@context": "https://openvex.dev/ns/v0.2.0",
         "@id": f"https://github.com/milos-plavsic/enterprise-rag-system/security/vex/release/{doc_hash}",
-        "author": author,
-        "role": role,
-        "timestamp": timestamp,
+        "author": policy["author"],
+        "role": policy["role"],
+        "timestamp": policy["issued_at"],
         "version": 1,
         "tooling": "enterprise-rag-system/scripts/evaluate_release_findings.py " + generator_sha256,
         "statements": statements,
     }
 
 
-def input_evidence_sha256(
-    grype_raw: bytes,
-    trivy_raw: bytes,
-    runtime_raw: bytes,
-    policy_raw: bytes,
-    identity_raw: bytes,
-    generator_raw: bytes,
-) -> dict[str, str]:
-    """Hash every input and the exact evaluator used to produce release decisions."""
+def input_evidence_sha256(grype_raw: bytes, trivy_raw: bytes, runtime_raw: bytes, policy_raw: bytes, identity_raw: bytes, sbom_raw: bytes, generator_raw: bytes) -> dict[str, str]:
     return {
         "grype_report": "sha256:" + hashlib.sha256(grype_raw).hexdigest(),
         "trivy_report": "sha256:" + hashlib.sha256(trivy_raw).hexdigest(),
         "runtime_evidence": "sha256:" + hashlib.sha256(runtime_raw).hexdigest(),
         "release_policy": "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         "image_identity": "sha256:" + hashlib.sha256(identity_raw).hexdigest(),
+        "sbom_report": "sha256:" + hashlib.sha256(sbom_raw).hexdigest(),
         "decision_generator": "sha256:" + hashlib.sha256(generator_raw).hexdigest(),
     }
 
@@ -267,23 +324,28 @@ def main() -> int:
     parser.add_argument("evidence", type=Path)
     parser.add_argument("policy", type=Path)
     parser.add_argument("identity", type=Path)
+    parser.add_argument("--sbom", type=Path, required=True)
     parser.add_argument("decisions", type=Path)
     parser.add_argument("vex", type=Path)
     args = parser.parse_args()
+
     grype_raw = args.grype.read_bytes()
     trivy_raw = args.trivy.read_bytes()
     runtime_raw = args.evidence.read_bytes()
     policy_raw = args.policy.read_bytes()
     identity_raw = args.identity.read_bytes()
+    sbom_raw = args.sbom.read_bytes()
     generator_raw = Path(__file__).read_bytes()
     grype = strict_json_loads(grype_raw)
     trivy = strict_json_loads(trivy_raw)
     evidence = strict_json_loads(runtime_raw)
     policy = strict_json_loads(policy_raw)
     identity = strict_json_loads(identity_raw)
-    decisions = evaluate(grype, trivy, evidence, policy, identity)
+    sbom = strict_json_loads(sbom_raw)
+
+    decisions = evaluate(grype, trivy, evidence, policy, identity, sbom)
     decisions["input_evidence_sha256"] = input_evidence_sha256(
-        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, generator_raw
+        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, sbom_raw, generator_raw
     )
     args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     generator_sha256 = "sha256:" + hashlib.sha256(generator_raw).hexdigest()
