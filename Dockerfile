@@ -1,22 +1,18 @@
 # syntax=docker/dockerfile:1
-FROM python:3.12-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS patched
-# Keep this profile on linux/amd64 until the package digests and smoke tests cover other architectures.
-ADD --checksum=sha256:7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk /tmp/zlib.apk
-ADD --checksum=sha256:fad5b46a953e6a37a1bb61a84538fa08ecb6a07816f439eb06f2735aebfcbfbf https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/krb5-libs-1.22.3-r0.apk /tmp/krb5-libs.apk
-# v3.24 does not yet provide SQLite 3.54.1. Install only the verified upstream Alpine library package, not the CLI.
-ADD --checksum=sha256:5dfd76936e795efd988d6bad4949b8d20c410d6dc9dd256da884111f668f3915 https://dl-cdn.alpinelinux.org/alpine/edge/main/x86_64/sqlite-libs-3.54.1-r0.apk /tmp/sqlite-libs.apk
+# Keep this profile on linux/amd64 until package and smoke-test evidence covers other architectures.
+FROM python:3.13.18-alpine3.25@sha256:6bc28f6cfba85a85d34966da658f646347947ed5b8d39bfc66360dc7c4ea19fd AS patched
+
+# Use only the signed Alpine v3.25 stable repository and exact package revisions.
+# The base is Python 3.13.18; v3.25 supplies patched OpenSSL, SQLite and BusyBox.
 RUN test "$(apk --print-arch)" = x86_64 \
-    && apk add --no-cache /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk \
-    && rm /tmp/zlib.apk /tmp/krb5-libs.apk /tmp/sqlite-libs.apk
-# Pin the fixed BusyBox package family from the same signed stable repository.
-RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
-    'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32' \
-    && apk info -e 'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32'
-# Install exact vendor-signed stable OpenSSL package revisions together.
-# OpenSSL 3.5.10 is the upstream security patch release for the 13 CVEs enumerated in the reviewed release record. The dual-scanner gate remains mandatory.
-RUN apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
-    'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' \
-    && apk info -e 'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0'
+    && apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/main \
+       'sqlite-libs=3.54.1-r0' \
+       'busybox=1.38.0-r9' 'busybox-binsh=1.38.0-r9' 'ssl_client=1.38.0-r9' \
+       'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' \
+    && apk info -e 'sqlite-libs=3.54.1-r0' \
+       'busybox=1.38.0-r9' 'busybox-binsh=1.38.0-r9' 'ssl_client=1.38.0-r9' \
+       'libcrypto3=3.5.10-r0' 'libssl3=3.5.10-r0' \
+    && python -c 'import sqlite3, ssl, sys, zlib; assert sys.version_info[:3] == (3, 13, 18), sys.version; assert sqlite3.sqlite_version_info >= (3, 54, 1); assert ssl.OPENSSL_VERSION.startswith("OpenSSL 3.5.10 "); assert zlib.ZLIB_VERSION; import shutil; assert shutil.which("sqlite3") is None'
 
 FROM patched
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production
@@ -24,6 +20,10 @@ WORKDIR /app
 RUN addgroup -S -g 10001 appuser \
     && adduser -S -D -H -u 10001 -G appuser appuser \
     && install -d -o appuser -g appuser -m 0700 /var/lib/rag /run/rag-parser
+# Upgrade the bootstrap installer from its independently hash-verified PyPI wheel.
+RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
+    'pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb' \
+    && python -m pip --version | grep -F 'pip 26.3.1'
 COPY requirements-runtime.lock .
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-runtime.lock
 COPY app/ app/
