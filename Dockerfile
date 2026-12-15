@@ -21,8 +21,9 @@ RUN addgroup -S -g 10001 appuser \
     && adduser -S -D -H -u 10001 -G appuser appuser \
     && install -d -o appuser -g appuser -m 0700 /var/lib/rag /run/rag-parser
 # Upgrade the bootstrap installer from its independently hash-verified PyPI wheel.
-RUN python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes \
-    'pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb' \
+RUN printf '%s\\n' 'pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb' > /tmp/pip-requirements.txt \
+    && python -m pip install --no-cache-dir --no-deps --only-binary=:all: --require-hashes -r /tmp/pip-requirements.txt \
+    && rm /tmp/pip-requirements.txt \
     && python -m pip --version | grep -F 'pip 26.3.1'
 COPY requirements-runtime.lock .
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-runtime.lock
