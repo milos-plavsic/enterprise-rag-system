@@ -1,6 +1,7 @@
 """Verify the minimal Chainguard runtime's actual TLS, SQLite and execution surface."""
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.metadata
 import json
@@ -47,11 +48,49 @@ def distribution_absent(name: str) -> bool:
 
 
 def ssl_get_server_certificate_absent(source_text: str) -> bool:
-    return (
-        "ssl.get_server_certificate" not in source_text
-        and "get_server_certificate(" not in source_text
-    )
+    try:
+        tree = ast.parse(source_text)
+    except SyntaxError:
+        # Fail closed if an unparseable source file mentions the API.
+        return "get_server_certificate" not in source_text
 
+    imported_aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "ssl":
+            imported_aliases.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "get_server_certificate"
+            )
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Attribute) and function.attr == "get_server_certificate":
+            return False
+        if isinstance(function, ast.Name) and (
+            function.id == "get_server_certificate" or function.id in imported_aliases
+        ):
+            return False
+        if (
+            isinstance(function, ast.Name)
+            and function.id == "getattr"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "get_server_certificate"
+        ):
+            return False
+    return True
+
+
+def source_tree_avoids_ssl_get_server_certificate(root: Path) -> bool:
+    files = sorted(root.rglob("*.py"))
+    if not files:
+        raise RuntimeError(f"Python source inventory is empty: {root}")
+    return all(
+        ssl_get_server_certificate_absent(path.read_text(encoding="utf-8", errors="replace"))
+        for path in files
+    )
 
 def image_config(path: Path) -> dict:
     document = strict_json_loads(path.read_bytes())
@@ -124,7 +163,10 @@ def main() -> int:
 
     source_digest, source_text = source_inventory(APP)
     dependency_digest, dependency_text = source_inventory(SITE_PACKAGES)
-    ssl_server_cert_absent = ssl_get_server_certificate_absent(source_text + "\n" + dependency_text)
+    ssl_server_cert_absent = (
+        source_tree_avoids_ssl_get_server_certificate(APP)
+        and source_tree_avoids_ssl_get_server_certificate(SITE_PACKAGES)
+    )
     if not ssl_server_cert_absent:
         raise RuntimeError("application source uses the vulnerable ssl.get_server_certificate API")
 
