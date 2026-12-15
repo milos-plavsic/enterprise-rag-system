@@ -138,23 +138,52 @@ def _replace_scanner_manifest(scan, manifest):
     target["mediaType"] = manifest["mediaType"]
 
 
-def test_scanner_manifest_layer_descriptors_are_bound_structurally_not_by_digest(tmp_path):
+def test_scanner_layer_is_bound_to_rootfs_diff_id_across_compression_reencoding(tmp_path):
     archive = archive_identity(docker_archive(tmp_path), REF)
-    layer_media = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+    archive_diff_id = "sha256:" + "1" * 64
+    archive_blob_digest = "sha256:" + "2" * 64
+    archive["rootfs_diff_ids"] = [archive_diff_id]
     archive["manifest_layers"] = [{
-        "digest": "sha256:" + "1" * 64, "size": 123, "mediaType": layer_media,
+        "digest": archive_blob_digest,
+        "size": 123,
+        "mediaType": "application/vnd.docker.image.rootfs.diff.tar.zstd",
     }]
     archive["verified_layer_count"] = 1
     scan = report()
     manifest = json.loads(base64.b64decode(scan["source"]["target"]["manifest"]))
     manifest["layers"] = [{
-        "digest": "sha256:" + "2" * 64, "size": 123, "mediaType": layer_media,
+        "digest": archive_diff_id,
+        "size": 123,
+        "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
     }]
     _replace_scanner_manifest(scan, manifest)
 
     receipt = identity(build(), scan, REF, archive)
     assert receipt["verified_layer_count"] == 1
+    assert receipt["rootfs_diff_ids"] == [archive_diff_id]
     assert receipt["scanner_manifest_digest"] != receipt["manifest_digest"]
+
+
+def test_scanner_layer_digest_must_match_ordered_rootfs_diff_id(tmp_path):
+    archive = archive_identity(docker_archive(tmp_path), REF)
+    archive["rootfs_diff_ids"] = ["sha256:" + "1" * 64]
+    archive["manifest_layers"] = [{
+        "digest": "sha256:" + "2" * 64,
+        "size": 123,
+        "mediaType": "application/vnd.docker.image.rootfs.diff.tar.zstd",
+    }]
+    archive["verified_layer_count"] = 1
+    scan = report()
+    manifest = json.loads(base64.b64decode(scan["source"]["target"]["manifest"]))
+    manifest["layers"] = [{
+        "digest": "sha256:" + "3" * 64,
+        "size": 123,
+        "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+    }]
+    _replace_scanner_manifest(scan, manifest)
+
+    with pytest.raises(ValueError, match="does not match the corresponding archive rootfs diff ID"):
+        identity(build(), scan, REF, archive)
 
 
 @pytest.mark.parametrize("mutation", [
@@ -164,14 +193,15 @@ def test_scanner_manifest_layer_descriptors_are_bound_structurally_not_by_digest
 def test_scanner_manifest_structural_drift_fails_closed(tmp_path, mutation):
     archive = archive_identity(docker_archive(tmp_path), REF)
     layer_media = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+    archive["rootfs_diff_ids"] = ["sha256:" + "1" * 64]
     archive["manifest_layers"] = [{
-        "digest": "sha256:" + "1" * 64, "size": 123, "mediaType": layer_media,
+        "digest": "sha256:" + "2" * 64, "size": 123, "mediaType": layer_media,
     }]
     archive["verified_layer_count"] = 1
     scan = report()
     manifest = json.loads(base64.b64decode(scan["source"]["target"]["manifest"]))
     manifest["layers"] = [{
-        "digest": "sha256:" + "2" * 64, "size": 123, "mediaType": layer_media,
+        "digest": archive["rootfs_diff_ids"][0], "size": 123, "mediaType": layer_media,
     }]
     if mutation == "schema":
         manifest["schemaVersion"] = 1
