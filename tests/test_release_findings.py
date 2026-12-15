@@ -155,7 +155,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
 def test_unreviewed_python_cve_remains_unresolved():
     result = evaluate(
         grype(gmatch("CVE-2026-999999", "python-3.15", PYTHON_VERSION)),
-        trivy(), evidence(), policy(), identity(), sbom(),
+        trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw(),
     )
     assert result["resolved"] == []
     assert result["unresolved"][0]["id"] == "CVE-2026-999999"
@@ -181,7 +181,7 @@ def test_not_affected_ssl_api_requires_source_path_evidence():
     with pytest.raises(ValueError, match="runtime hardening invariants"):
         evaluate(
             grype(gmatch("CVE-2026-19552", "python-3.15", PYTHON_VERSION)),
-            trivy(), broken, policy(), identity(), sbom(),
+            trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
         )
 
 
@@ -191,7 +191,7 @@ def test_sqlite_not_affected_requires_cli_absent():
     with pytest.raises(ValueError, match="runtime hardening invariants"):
         evaluate(
             grype(gmatch("CVE-2026-119586", "sqlite-libs", "3.55.0-r0")),
-            trivy(), broken, policy(), identity(), sbom(),
+            trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
         )
 
 
@@ -216,14 +216,14 @@ def test_sbom_must_exclude_build_and_shell_packages():
     broken = sbom()
     broken["packages"].append({"name": "busybox", "versionInfo": "1.38.0-r9"})
     with pytest.raises(ValueError, match="build or shell packages"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken)
+        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
 
 
 def test_sbom_must_bind_python_to_reviewed_source_commit():
     broken = sbom()
     next(p for p in broken["packages"] if p["name"] == "cpython")["versionInfo"] = "0" * 40
     with pytest.raises(ValueError, match="source commit"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken)
+        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
 
 
 @pytest.mark.parametrize("invariant", list(evidence()["invariants"]))
@@ -231,26 +231,26 @@ def test_runtime_invariants_fail_closed(invariant):
     broken = evidence()
     broken["invariants"][invariant] = False
     with pytest.raises(ValueError, match="runtime hardening invariants"):
-        evaluate(grype(), trivy(), broken, policy(), identity(), sbom())
+        evaluate(grype(), trivy(), broken, policy(), identity(), sbom(), dockerfile_raw())
 
 
 def test_scanner_identity_mismatch_fails_closed():
     bad_grype = grype()
     bad_grype["source"]["target"]["imageID"] = "sha256:" + "d" * 64
     with pytest.raises(ValueError, match="Grype identity mismatch"):
-        evaluate(bad_grype, trivy(), evidence(), policy(), identity(), sbom())
+        evaluate(bad_grype, trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw())
 
     bad_trivy = trivy()
     bad_trivy["Metadata"]["ImageID"] = "sha256:" + "e" * 64
     with pytest.raises(ValueError, match="Trivy identity mismatch"):
-        evaluate(grype(), bad_trivy, evidence(), policy(), identity(), sbom())
+        evaluate(grype(), bad_trivy, evidence(), policy(), identity(), sbom(), dockerfile_raw())
 
 
 def test_invalid_scanner_severity_fails_closed():
     with pytest.raises(ValueError, match="unrecognized scanner severity"):
         evaluate(
             grype(gmatch("CVE-2026-999999", "python-3.15", PYTHON_VERSION, "BLOCKER")),
-            trivy(), evidence(), policy(), identity(), sbom(),
+            trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw(),
         )
 
 
