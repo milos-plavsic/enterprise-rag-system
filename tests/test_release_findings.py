@@ -249,10 +249,12 @@ def test_release_vex_binds_runtime_components_and_justifications():
     p = policy()
     e = evidence()
     i = identity()
+    sbom_digest = "sha256:" + hashlib.sha256(b"sbom").hexdigest()
     vex = release_vex(
         p, e, i,
         "sha256:" + hashlib.sha256(b"policy").hexdigest(),
         "sha256:" + hashlib.sha256(b"generator").hexdigest(),
+        sbom_digest,
     )
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
     assert set(statements) == {
@@ -271,6 +273,7 @@ def test_release_vex_binds_runtime_components_and_justifications():
     assert statements["CVE-2026-115559"]["products"][0]["subcomponents"][0]["@id"] == python_purl
     assert statements["CVE-2026-119586"]["products"][0]["subcomponents"][0]["@id"] == sqlite_purl
     assert SOURCE_DIGEST in statements["CVE-2026-19552"]["status_notes"]
+    assert sbom_digest in statements["CVE-2026-19552"]["status_notes"]
     assert evidence()["dependency_tree_sha256"] in statements["CVE-2026-19552"]["status_notes"]
 
 
