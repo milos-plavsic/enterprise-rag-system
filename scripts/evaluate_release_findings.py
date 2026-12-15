@@ -260,8 +260,9 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
     ]
     for scope, status in scopes:
         packages = scope.get("packages", [scope.get("package")])
+        purl_package = scope.get("purl_package")
         purls = [
-            f"pkg:apk/wolfi/{package}@{scope['version']}?arch=x86_64"
+            f"pkg:apk/wolfi/{purl_package or package}@{scope['version']}?arch=x86_64"
             for package in sorted(packages)
         ]
         statement = {
