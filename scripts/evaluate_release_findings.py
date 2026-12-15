@@ -319,7 +319,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             "status_notes": (
                 "Disposition is bound to the exact runtime SBOM, OCI manifest, "
                 f"and application/dependency source digests. Policy sha256:{policy_sha256.split(':', 1)[1]}; SBOM {sbom_sha256}; "
-                f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}."
+                f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}; Dockerfile {dockerfile_sha256}."
             ),
         }
         if status == "not_affected":
