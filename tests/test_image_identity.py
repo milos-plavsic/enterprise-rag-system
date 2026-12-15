@@ -37,7 +37,7 @@ def build():
 
 def report():
     raw = json.dumps(
-        {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "digest": CONFIG, "size": len(CONFIG_BYTES)}, "layers": []},
+        {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "digest": CONFIG, "size": len(CONFIG_BYTES)}, "layers": [], "annotations": {"org.opencontainers.image.ref.name": "scanner"}},
         separators=(",", ":"),
     ).encode()
     manifest = "sha256:" + hashlib.sha256(raw).hexdigest()
