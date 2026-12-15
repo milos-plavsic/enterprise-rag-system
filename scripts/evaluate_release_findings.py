@@ -98,8 +98,11 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     if evidence.get("stdlib_security_paths", {}).get("ssl_get_server_certificate_absent") is not True:
         raise ValueError("application source does not prove the ssl.get_server_certificate path absent")
     source_digest = evidence.get("source_tree_sha256")
+    dependency_digest = evidence.get("dependency_tree_sha256")
     if not isinstance(source_digest, str) or not DIGEST.fullmatch(source_digest):
         raise ValueError("runtime source digest missing")
+    if not isinstance(dependency_digest, str) or not DIGEST.fullmatch(dependency_digest):
+        raise ValueError("runtime dependency digest missing")
 
     fixed = policy.get("fixed_cves")
     if not isinstance(fixed, list) or not fixed:
@@ -259,7 +262,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
         raise ValueError("invalid product identifier")
 
     doc_hash = hashlib.sha256("|".join([
-        manifest, policy_sha256, evidence["source_tree_sha256"], generator_sha256,
+        manifest, policy_sha256, evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
     ]).encode()).hexdigest()
     statements = []
     scopes = [(item, "fixed") for item in policy["fixed_cves"]] + [
@@ -294,7 +297,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             "status_notes": (
                 "Disposition is bound to the exact runtime SBOM, OCI manifest, "
                 f"and application source digest. Policy sha256:{policy_sha256.split(':', 1)[1]}; "
-                f"source {evidence['source_tree_sha256']}."
+                f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}."
             ),
         }
         if status == "not_affected":
