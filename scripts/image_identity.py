@@ -117,6 +117,36 @@ def archive_identity(path: Path, expected_ref: str) -> dict:
                 canonical_manifest, verified_layer_count = verify_oci_archive(
                     archive, matches[0], config_raw
                 )
+                canonical_manifest_raw = _read_member(
+                    archive,
+                    "blobs/sha256/" + canonical_manifest.split(":", 1)[1],
+                    MAX_MANIFEST_BYTES,
+                )
+                canonical_manifest_data = strict_json_loads(canonical_manifest_raw)
+                if not isinstance(canonical_manifest_data, dict):
+                    raise ValueError("invalid archived OCI manifest structure")
+                archived_layers = canonical_manifest_data.get("layers")
+                archived_config = canonical_manifest_data.get("config")
+                if not isinstance(archived_layers, list) or not isinstance(archived_config, dict):
+                    raise ValueError("archived OCI manifest descriptors are incomplete")
+                manifest_layers = []
+                for index, layer in enumerate(archived_layers):
+                    if not isinstance(layer, dict):
+                        raise ValueError(f"invalid archived OCI layer descriptor {index}")
+                    layer_digest = _digest(layer.get("digest"), f"archived layer {index} digest")
+                    layer_size = layer.get("size")
+                    layer_media_type = layer.get("mediaType")
+                    if type(layer_size) is not int or layer_size <= 0:
+                        raise ValueError(f"invalid archived OCI layer {index} size")
+                    if not isinstance(layer_media_type, str) or not layer_media_type:
+                        raise ValueError(f"invalid archived OCI layer {index} media type")
+                    manifest_layers.append({
+                        "digest": layer_digest,
+                        "size": layer_size,
+                        "mediaType": layer_media_type,
+                    })
+                config_media_type = archived_config.get("mediaType")
+                manifest_media_type = canonical_manifest_data.get("mediaType")
     except OSError as exc:
         raise ValueError("cannot read Docker image archive") from exc
 
@@ -126,6 +156,10 @@ def archive_identity(path: Path, expected_ref: str) -> dict:
         "config_member": config_name,
         "manifest_digest": canonical_manifest,
         "verified_layer_count": verified_layer_count,
+        "config_size": len(config_raw),
+        "config_media_type": config_media_type,
+        "manifest_media_type": manifest_media_type,
+        "manifest_layers": manifest_layers,
     }
 
 
@@ -192,8 +226,77 @@ def identity(
     actual_manifest = "sha256:" + hashlib.sha256(manifest_bytes).hexdigest()
     if actual_manifest != scanner_manifest_digest:
         raise ValueError("Grype manifest digest does not match embedded manifest bytes")
-    if manifest.get("config", {}).get("digest") != config:
+    if not isinstance(manifest, dict) or type(manifest.get("schemaVersion")) is not int or manifest["schemaVersion"] != 2:
+        raise ValueError("invalid Grype image manifest schema")
+    allowed_manifest_types = {
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    }
+    scanner_media_type = manifest.get("mediaType")
+    if scanner_media_type not in allowed_manifest_types:
+        raise ValueError("unsupported Grype image manifest media type")
+    archived_media_type = archive_receipt.get("manifest_media_type")
+    if archived_media_type is not None and scanner_media_type != archived_media_type:
+        raise ValueError("Grype and archive manifest media types differ")
+
+    scanner_config = manifest.get("config")
+    if not isinstance(scanner_config, dict):
+        raise ValueError("Grype image config descriptor missing")
+    allowed_config_types = {
+        "application/vnd.oci.image.config.v1+json",
+        "application/vnd.docker.container.image.v1+json",
+    }
+    scanner_config_media_type = scanner_config.get("mediaType")
+    if scanner_config_media_type not in allowed_config_types:
+        raise ValueError("unsupported Grype image config media type")
+    archived_config_media_type = archive_receipt.get("config_media_type")
+    if archived_config_media_type is not None and scanner_config_media_type != archived_config_media_type:
+        raise ValueError("Grype and archive config media types differ")
+    if _digest(scanner_config.get("digest"), "Grype config descriptor digest") != config:
         raise ValueError("Grype manifest does not reference the archive config digest")
+    scanner_config_size = scanner_config.get("size")
+    if type(scanner_config_size) is not int or scanner_config_size <= 0:
+        raise ValueError("invalid Grype image config descriptor size")
+    if scanner_config_size != archive_receipt.get("config_size"):
+        raise ValueError("Grype and archive config descriptor sizes differ")
+
+    scanner_layers = manifest.get("layers")
+    archived_layers = archive_receipt.get("manifest_layers")
+    if (
+        not isinstance(scanner_layers, list)
+        or not isinstance(archived_layers, list)
+        or len(scanner_layers) != len(archived_layers)
+        or len(scanner_layers) != archive_receipt.get("verified_layer_count")
+        or len(scanner_layers) > 128
+    ):
+        raise ValueError("Grype and archive manifest layer counts differ")
+    allowed_layer_types = {
+        "application/vnd.oci.image.layer.v1.tar",
+        "application/vnd.oci.image.layer.v1.tar+gzip",
+        "application/vnd.oci.image.layer.v1.tar+zstd",
+        "application/vnd.docker.image.rootfs.diff.tar",
+        "application/vnd.docker.image.rootfs.diff.tar.gzip",
+        "application/vnd.docker.image.rootfs.diff.tar.zstd",
+    }
+    for index, (scanner_layer, archive_layer) in enumerate(zip(scanner_layers, archived_layers)):
+        if not isinstance(scanner_layer, dict) or not isinstance(archive_layer, dict):
+            raise ValueError(f"invalid Grype or archive layer descriptor {index}")
+        _digest(scanner_layer.get("digest"), f"Grype layer {index} digest")
+        if type(scanner_layer.get("size")) is not int or scanner_layer["size"] <= 0:
+            raise ValueError(f"invalid Grype layer {index} size")
+        if scanner_layer.get("mediaType") not in allowed_layer_types:
+            raise ValueError(f"unsupported Grype layer {index} media type")
+        if (
+            scanner_layer["size"] != archive_layer.get("size")
+            or scanner_layer["mediaType"] != archive_layer.get("mediaType")
+        ):
+            raise ValueError(f"Grype and archive layer descriptor {index} differs")
+        # Grype reconstructs a manifest from the scanned image. Its layer digests
+        # are not required to equal Docker archive compressed-blob digests.
+        _digest(archive_layer.get("digest"), f"archive layer {index} digest")
+
+    if target.get("mediaType") != scanner_media_type:
+        raise ValueError("Grype target and embedded manifest media types differ")
 
     scanner = report.get("descriptor")
     if (not isinstance(scanner, dict) or scanner.get("name") != "grype"

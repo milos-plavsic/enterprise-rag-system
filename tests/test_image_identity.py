@@ -17,7 +17,7 @@ CONFIG_BYTES = json.dumps(
 ).encode()
 CONFIG = "sha256:" + hashlib.sha256(CONFIG_BYTES).hexdigest()
 OCI_MANIFEST_BYTES = json.dumps(
-    {"schemaVersion": 2, "config": {"digest": CONFIG, "size": len(CONFIG_BYTES)}, "layers": []},
+    {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "digest": CONFIG, "size": len(CONFIG_BYTES)}, "layers": []},
     separators=(",", ":"),
 ).encode()
 BUILD_MANIFEST = "sha256:" + hashlib.sha256(OCI_MANIFEST_BYTES).hexdigest()
@@ -37,7 +37,7 @@ def build():
 
 def report():
     raw = json.dumps(
-        {"schemaVersion": 2, "config": {"digest": CONFIG}, "layers": []},
+        {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "digest": CONFIG, "size": len(CONFIG_BYTES)}, "layers": []},
         separators=(",", ":"),
     ).encode()
     manifest = "sha256:" + hashlib.sha256(raw).hexdigest()
@@ -128,6 +128,70 @@ def test_identity_mismatch_fails_closed(tmp_path, case):
     with pytest.raises(ValueError):
         identity(metadata, scan, REF, archive)
 
+
+
+def _replace_scanner_manifest(scan, manifest):
+    raw = json.dumps(manifest, separators=(",", ":")).encode()
+    target = scan["source"]["target"]
+    target["manifest"] = base64.b64encode(raw).decode()
+    target["manifestDigest"] = "sha256:" + hashlib.sha256(raw).hexdigest()
+    target["mediaType"] = manifest["mediaType"]
+
+
+def test_scanner_manifest_layer_descriptors_are_bound_structurally_not_by_digest(tmp_path):
+    archive = archive_identity(docker_archive(tmp_path), REF)
+    layer_media = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+    archive["manifest_layers"] = [{
+        "digest": "sha256:" + "1" * 64, "size": 123, "mediaType": layer_media,
+    }]
+    archive["verified_layer_count"] = 1
+    scan = report()
+    manifest = json.loads(base64.b64decode(scan["source"]["target"]["manifest"]))
+    manifest["layers"] = [{
+        "digest": "sha256:" + "2" * 64, "size": 123, "mediaType": layer_media,
+    }]
+    _replace_scanner_manifest(scan, manifest)
+
+    receipt = identity(build(), scan, REF, archive)
+    assert receipt["verified_layer_count"] == 1
+    assert receipt["scanner_manifest_digest"] != receipt["manifest_digest"]
+
+
+@pytest.mark.parametrize("mutation", [
+    "schema", "media_type", "config_media_type", "config_size",
+    "layer_count", "layer_digest", "layer_size", "layer_media_type",
+])
+def test_scanner_manifest_structural_drift_fails_closed(tmp_path, mutation):
+    archive = archive_identity(docker_archive(tmp_path), REF)
+    layer_media = "application/vnd.docker.image.rootfs.diff.tar.gzip"
+    archive["manifest_layers"] = [{
+        "digest": "sha256:" + "1" * 64, "size": 123, "mediaType": layer_media,
+    }]
+    archive["verified_layer_count"] = 1
+    scan = report()
+    manifest = json.loads(base64.b64decode(scan["source"]["target"]["manifest"]))
+    manifest["layers"] = [{
+        "digest": "sha256:" + "2" * 64, "size": 123, "mediaType": layer_media,
+    }]
+    if mutation == "schema":
+        manifest["schemaVersion"] = 1
+    elif mutation == "media_type":
+        manifest["mediaType"] = "application/unknown"
+    elif mutation == "config_media_type":
+        manifest["config"]["mediaType"] = "application/unknown"
+    elif mutation == "config_size":
+        manifest["config"]["size"] += 1
+    elif mutation == "layer_count":
+        manifest["layers"] = []
+    elif mutation == "layer_digest":
+        manifest["layers"][0]["digest"] = "not-a-digest"
+    elif mutation == "layer_size":
+        manifest["layers"][0]["size"] = 0
+    elif mutation == "layer_media_type":
+        manifest["layers"][0]["mediaType"] = "application/unknown"
+    _replace_scanner_manifest(scan, manifest)
+    with pytest.raises(ValueError):
+        identity(build(), scan, REF, archive)
 
 def test_missing_buildx_digest_fields_are_allowed_when_archive_and_grype_agree(tmp_path):
     archive = archive_identity(docker_archive(tmp_path), REF)
