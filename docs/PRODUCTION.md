@@ -7,7 +7,7 @@ The separately configured [Juniper Works reference lab](REFERENCE_LAB.md) is a f
 ## Install and operate
 
 1. Retrieve the complete CI candidate bundle from the approved `main` build. Verify the GitHub build-provenance attestations for the attested subjects, then run `sha256sum -c SHA256SUMS` before loading anything. `rag-image-identity.json` binds the saved Docker archive SHA-256, the archive-derived image config digest (`rag-image.id`) and the scanner-validated local manifest digest; Docker's implementation-specific `.Id` is not used as a portable cross-tool identity. Load only the verified archive. If it is imported into an approved registry, record the mapping from this verified candidate to the resulting immutable **registry manifest digest**, verify the registry content/provenance according to the registry's controls, and configure `RAG_IMAGE` with that registry digest, not a mutable tag. Use the same registry digest for the API and parser. The workflow does not auto-publish or deploy.
-2. Provision an encrypted local block-backed directory `RAG_DATA_PATH`, owned by UID/GID 10001 with mode `0700`. Do not mount a network filesystem. Provision a unique audit HMAC key through a read-only file `RAG_AUDIT_KEY_PATH` readable by UID 10001 and restricted from other users. An encrypted dedicated backup target and central log transport are operator responsibilities.
+2. Provision an encrypted local block-backed directory `RAG_DATA_PATH`, owned by UID/GID 65532 with mode `0700`. Do not mount a network filesystem. Provision a unique audit HMAC key through a read-only file `RAG_AUDIT_KEY_PATH` readable by UID 65532 and restricted from other users. An encrypted dedicated backup target and central log transport are operator responsibilities.
 3. Put a trusted TLS ingress in front of the Compose loopback listener. Enforce approved client networks and identity, pre-auth connection and request limits, body deadlines, TLS settings and an egress policy limiting API outbound connections to the approved IdP endpoint. Do not make `/ready` or `/health` public. The parser has no network and only mounts the Unix socket volume, not corpus data or identity/audit secrets.
 4. Configure `RAG_OIDC_ISSUER`, `RAG_OIDC_AUDIENCE`, `RAG_OIDC_JWKS_URL` and, if different, `RAG_OIDC_ROLE_CLAIM`. The contract is an RS256 access token (`typ: at+jwt`, not an ID token) with an explicit key ID, an exact trusted issuer and API audience, a stable subject, the application role claim, and a lifetime of no more than five minutes. The app allows five seconds of clock skew. JWKS caching is bounded to one minute, and production also checks a local entitlement for each operation. Keep IdP and host clocks synchronised and pre-publish new keys before issuing tokens. An unavailable IdP is not bypassed. Cached keys remain valid until their cache expires, unless access was locally revoked.
 5. Run the commands below from an operator account. Initialise once. Publish approved UTF-8 or PDF source files with explicit roles. For imports, mount a trusted temporary source directory read-only only on the operator container. There is no demo seeding on service startup. Backfill approved sources and grants deliberately when moving from the demo.
@@ -26,9 +26,9 @@ Uploaded documents are manager-only and private to the authenticated uploader, n
 
 ## SQLite runtime and scanner dispositions
 
-The runtime requires SQLite 3.54.1 or newer through Python's `sqlite3` module. The standalone `sqlite3` CLI is not required and must not be shipped. Runtime probes verify the loaded SQLite version and that `sqlite3` is not on `PATH`.
+The runtime is built from pinned Chainguard Python 3.15.3 build and minimal runtime images. It requires SQLite 3.55.0 through Python's `sqlite3` module. The standalone `sqlite3` CLI is not shipped. Runtime probes verify the loaded SQLite version and absence of the CLI.
 
-Docker Scout's DHI advisory describes CVE-2026-119586 as command injection in the SQLite command-line shell's `.recover` output and identifies the affected package as `dhi/sqlite` (APK), not `sqlite-libs`. The DHI Alpine candidate SBOM contains `sqlite-libs` 3.54.1-r2 only; its runtime probe confirms that neither the `sqlite` CLI package nor a `sqlite3` executable is present. The scanner therefore has exact not-affected dispositions for `sqlite-libs` 3.54.1-r0 and 3.54.1-r2 (Alpine). The separate `sqlite`/`sqlite3` CLI package remains blocking. CVE-2026-119373, CVE-2026-119374, and CVE-2026-119379 are dispositioned only for the exact Debian `libsqlite3-0` 3.54.1-2 package because upstream records them fixed in SQLite 3.54.0. These are package/version-specific dispositions, not general CVE suppressions; review them again whenever the package or version changes. Sources: https://scout.docker.com/vulnerabilities/id/CVE-2026-119586?n=sqlite&ns=dhi&s=dhi&t=apk&vr=%3E%3D0 and https://www.sqlite.org/cves.html.
+CVE-2026-119586 concerns command injection in the SQLite shell's `.recover` command. The runtime SBOM binds `sqlite-libs` to Wolfi `3.55.0-r0`, and the runtime probe confirms that no `sqlite3` executable is present. The release policy therefore accepts only the exact `sqlite-libs` 3.55.0-r0 not-affected scope; any CLI package or other SQLite finding remains blocking. The SBOM and runtime evidence are bound to the image manifest in the release decision artifact. This is not a general SQLite CVE suppression.
 
 ## Upgrade notes
 
@@ -40,26 +40,9 @@ Catalog schema 3 retains existing grants but extends each legacy token cutoff by
 
 ## Image vulnerability disposition
 
-The production candidate pins OpenSSL 3.5.10 (`libcrypto3` and `libssl3`
-at `3.5.10-r0`) and Alpine v3.24 BusyBox source package `busybox` at
-`1.37.0-r32`. Alpine's advisory identifies the source package as
-`pkg:apk/alpine/busybox?arch=source`. The installed binary outputs covered
-by the package-family update are `busybox`, `busybox-binsh` and
-`ssl_client`; the source-to-binary mapping is recorded with OSV and Tenable
-corroborating references in `security/openssl-3.5.10-r0-fixed.json`.
-The evaluator accepts only those exact binary package names, APK type and
-fixed version. This is a package-release disposition, not a claim that
-BusyBox httpd is installed, enabled or reachable in this application.
+The production Dockerfile uses a multi-stage build. The build stage is pinned to `cgr.dev/chainguard/python:latest-dev`; only the virtual environment and application files are copied into the separately pinned minimal `cgr.dev/chainguard/python:latest` runtime. The runtime SBOM must contain exactly the reviewed core package versions: Python `3.15.3_git20261211-r0`, OpenSSL `4.0.4-r4` (`openssl-4.0-libcrypto` and `openssl-4.0-libssl`), SQLite `3.55.0-r0`, and CA certificates `20261118-r0`. The source SBOM component binds CPython to the reviewed source commit. The final image does not ship BusyBox, a shell, an APK package manager, pip or setuptools. The service runs as UID/GID 65532.
 
-The release gate evaluates both Grype and Trivy findings against exact
-package names, versions and APK type, with runtime package evidence. It does
-not waive unrelated high, critical or unknown findings. The reviewed release
-VEX contains fixed-package statements only; it does not serialize the SQLite
-`not_affected` disposition. The manifest-bound `rag-release-decisions.json`
-artifact is authoritative for all evaluated scanner dispositions, including
-SQLite `not_affected` and unresolved findings. Consumers must retain and
-consult both artifacts. A successful build and release-policy evaluation are
-required before review; this is not a deployment approval.
+The release evaluator consumes the exact SPDX SBOM, Grype and Trivy reports, OCI identity receipt and runtime evidence. It accepts only the two Python 3.15.3 fixes recorded in the official release notes (CVE-2026-115559 and CVE-2026-16052), the source-verified not-affected scope for CVE-2026-19552 (the application does not call `ssl.get_server_certificate`), and the SQLite shell-specific CVE-2026-119586 scope when the `sqlite3` CLI is absent. Every other finding remains unresolved and blocks the release gate. The manifest-bound `rag-release-decisions.json` and `rag-release.openvex.json` are both retained and attested; the SBOM is included in the evidence hash chain. Policy and exact image digests are in `security/chainguard-python-runtime.json`.
 
 The image identity receipt separately records whether Buildx config and
 manifest digests were both available and cross-checked. A `partial` or
