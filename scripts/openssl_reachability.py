@@ -161,8 +161,8 @@ def main() -> int:
     if not all((no_shell, no_package_manager, no_busybox, no_sqlite_cli, no_pip, no_setuptools)):
         raise RuntimeError("minimal runtime contains a build or shell utility")
 
-    source_digest, source_text = source_inventory(APP)
-    dependency_digest, dependency_text = source_inventory(SITE_PACKAGES)
+    source_digest, _ = source_inventory(APP)
+    dependency_digest, _ = source_inventory(SITE_PACKAGES)
     ssl_server_cert_absent = (
         source_tree_avoids_ssl_get_server_certificate(APP)
         and source_tree_avoids_ssl_get_server_certificate(SITE_PACKAGES)
