@@ -81,8 +81,12 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
         ],
     }]
     if busybox_scope != expected_busybox:
-        raise ValueError("BusyBox fixed scope differs from the reviewed Alpine v3.24 release")
+        raise ValueError("BusyBox fixed scope differs from the reviewed Alpine v3.25 release")
+    if evidence.get("runtime_python") != "3.13.18" or evidence.get("runtime_pip") != "26.3.1":
+        raise ValueError("runtime Python or pip version differs from the reviewed patched release")
     additional = evidence.get("additional_packages")
+    if not isinstance(additional, dict) or additional.get("sqlite-libs") != "3.54.1-r0":
+        raise ValueError("runtime SQLite package evidence does not match the exact Alpine v3.25 release")
     if not isinstance(additional, dict) or any(additional.get(name) != "1.38.0-r9" for name in EXPECTED_BUSYBOX_PACKAGES):
         raise ValueError("runtime BusyBox package evidence does not match the exact fixed package family")
     packages = component["packages"]
