@@ -127,7 +127,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
             gmatch("CVE-2026-16052", "python-3.15", PYTHON_VERSION, "Low"),
         ),
         trivy(
-            tmatch("CVE-2026-19552", "python-3.15", PYTHON_VERSION, "NEGLIGIBLE"),
+            tmatch("CVE-2026-19552", "python-3.15-runtime", PYTHON_VERSION, "NEGLIGIBLE"),
             tmatch("CVE-2026-119586", "sqlite-libs", "3.55.0-r0", "HIGH"),
         ),
         evidence(), policy(), identity(), sbom(),
