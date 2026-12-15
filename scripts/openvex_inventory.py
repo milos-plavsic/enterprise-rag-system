@@ -120,7 +120,10 @@ def main() -> None:
         "sha256:" + hashlib.sha256(raw).hexdigest(),
         "sha256:" + hashlib.sha256(generator).hexdigest(),
     )
-    args.output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if document["statements"]:
+        args.output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    else:
+        args.output.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
