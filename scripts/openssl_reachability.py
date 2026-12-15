@@ -45,6 +45,13 @@ def distribution_absent(name: str) -> bool:
     return False
 
 
+def ssl_get_server_certificate_absent(source_text: str) -> bool:
+    return (
+        "ssl.get_server_certificate" not in source_text
+        and "get_server_certificate(" not in source_text
+    )
+
+
 def image_config(path: Path) -> dict:
     document = strict_json_loads(path.read_bytes())
     if not isinstance(document, list) or len(document) != 1:
@@ -115,11 +122,8 @@ def main() -> int:
         raise RuntimeError("minimal runtime contains a build or shell utility")
 
     source_digest, source_text = source_inventory()
-    ssl_get_server_certificate_absent = (
-        "ssl.get_server_certificate" not in source_text
-        and "get_server_certificate(" not in source_text
-    )
-    if not ssl_get_server_certificate_absent:
+    ssl_server_cert_absent = ssl_get_server_certificate_absent(source_text)
+    if not ssl_server_cert_absent:
         raise RuntimeError("application source uses the vulnerable ssl.get_server_certificate API")
 
     evidence = {
@@ -138,7 +142,7 @@ def main() -> int:
             "sqlite": sqlite_paths,
         },
         "stdlib_security_paths": {
-            "ssl_get_server_certificate_absent": ssl_get_server_certificate_absent,
+            "ssl_get_server_certificate_absent": ssl_server_cert_absent,
         },
         "invariants": {
             "sqlite_cli_absent": no_sqlite_cli,
@@ -152,7 +156,7 @@ def main() -> int:
             "no_pip": no_pip,
             "no_setuptools": no_setuptools,
             "runtime_user_nonroot": os.getuid() == 65532 and os.getgid() == 65532,
-            "ssl_get_server_certificate_not_in_execute_path": ssl_get_server_certificate_absent,
+            "ssl_get_server_certificate_not_in_execute_path": ssl_server_cert_absent,
         },
     }
     output = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
