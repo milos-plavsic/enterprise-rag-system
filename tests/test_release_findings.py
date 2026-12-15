@@ -35,11 +35,13 @@ def evidence():
     return {
         "schema": 1,
         "source_tree_sha256": "sha256:" + "c" * 64,
-        "runtime_python": "3.13.18",
+        "runtime_python": "3.15.3",
+        "runtime_setuptools": "84.2.1",
         "runtime_pip": "26.3.1",
         "openssl": "OpenSSL 3.5.10 1 Dec 2026",
         "packages": {"libcrypto3": "3.5.10-r0", "libssl3": "3.5.10-r0"},
-        "additional_packages": {"busybox": "1.38.0-r9", "busybox-binsh": "1.38.0-r9", "ssl_client": "1.38.0-r9", "sqlite-libs": "3.54.1-r0"},
+        "additional_packages": {"sqlite-libs": "3.54.1-r0"},
+        "removed_packages": ["busybox", "busybox-binsh", "ssl_client"],
         "invariants": {"sqlite_cli_absent": True, "sqlite_runtime_patched": True},
     }
 
@@ -63,19 +65,6 @@ def policy():
         "reviewed_against": "https://www.openssl-library.org/news/openssl-3.5-notes/",
         "alpine_repository": "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/",
         "fixed_cves": list(FIXED_CVES),
-        "additional_fixed_components": [{
-            "source_package": "busybox",
-            "source_purl": "pkg:apk/alpine/busybox?arch=source",
-            "binary_packages": ["busybox", "busybox-binsh", "ssl_client"],
-            "version": "1.38.0-r9", "type": "apk", "branch": "v3.25",
-            "repository": "main", "architecture": "x86_64",
-            "fixed_cves": ["CVE-2026-140044"],
-            "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
-            "package_mapping_evidence": [
-                "https://osv.dev/vulnerability/ALPINE-CVE-2026-140044",
-                "https://www.tenable.com/plugins/container-security/486245",
-            ],
-        }],
     }
 
 
@@ -213,37 +202,39 @@ def test_fixed_cve_set_must_match_complete_upstream_scope(mutation):
 
 
 
-def test_busybox_fixed_scope_requires_exact_runtime_packages_and_scanner_identity():
-    result = evaluate(
-        grype(gmatch("CVE-2026-140044", "busybox", "1.38.0-r9")),
-        trivy(tmatch("CVE-2026-140044", "busybox-binsh", "1.38.0-r9")),
-        evidence(), policy(), identity(),
-    )
-    assert not result["unresolved"]
-    assert all(row["disposition"] == "fixed" for row in result["resolved"])
+def test_busybox_packages_must_be_absent_and_any_finding_stays_unresolved():
+    broken = evidence()
+    broken["removed_packages"].remove("busybox")
+    with pytest.raises(ValueError, match="removal of all BusyBox"):
+        evaluate(grype(), trivy(), broken, policy(), identity())
 
     broken = evidence()
-    broken["additional_packages"]["ssl_client"] = "1.37.0-r31"
-    with pytest.raises(ValueError, match="BusyBox package evidence"):
+    broken["additional_packages"]["busybox"] = "1.38.0-r9"
+    with pytest.raises(ValueError, match="BusyBox applet package remains"):
         evaluate(grype(), trivy(), broken, policy(), identity())
 
     unresolved = evaluate(
-        grype(gmatch("CVE-2026-140044", "busybox", "1.37.0-r31")),
+        grype(gmatch("CVE-2026-38753", "busybox", "1.38.0-r9")),
         trivy(), evidence(), policy(), identity(),
     )
-    assert unresolved["unresolved"][0]["version"] == "1.37.0-r31"
+    assert unresolved["unresolved"][0]["id"] == "CVE-2026-38753"
 
 
 
 def test_runtime_python_and_pip_versions_are_mandatory():
     broken = evidence()
-    broken["runtime_python"] = "3.12.16"
+    broken["runtime_python"] = "3.13.18"
     with pytest.raises(ValueError, match="runtime Python or pip"):
         evaluate(grype(), trivy(), broken, policy(), identity())
 
     broken = evidence()
     broken["runtime_pip"] = "25.0.1"
-    with pytest.raises(ValueError, match="runtime Python or pip"):
+    with pytest.raises(ValueError, match="runtime Python or packaging-tool"):
+        evaluate(grype(), trivy(), broken, policy(), identity())
+
+    broken = evidence()
+    broken["runtime_setuptools"] = "70.3.0"
+    with pytest.raises(ValueError, match="runtime Python or packaging-tool"):
         evaluate(grype(), trivy(), broken, policy(), identity())
 
 
@@ -292,7 +283,7 @@ def test_release_vex_is_manifest_bound_stable_and_marks_fixes():
     )
     assert first == second
     assert first["author"] == "https://github.com/milos-plavsic"
-    assert len(first["statements"]) == 14
+    assert len(first["statements"]) == 13
     assert all(row["status"] == "fixed" for row in first["statements"])
     assert all("justification" not in row for row in first["statements"])
     assert not any(
@@ -303,13 +294,7 @@ def test_release_vex_is_manifest_bound_stable_and_marks_fixes():
     assert product["hashes"]["sha-256"] == "b" * 64
     assert all(component["@id"].startswith("pkg:apk/alpine/") for component in product["subcomponents"])
     assert all("@id" in row["vulnerability"] for row in first["statements"])
-    busybox_statement = next(row for row in first["statements"] if row["vulnerability"]["name"] == "CVE-2026-140044")
-    busybox_components = busybox_statement["products"][0]["subcomponents"]
-    assert {row["@id"] for row in busybox_components} == {
-        "pkg:apk/alpine/busybox@1.38.0-r9?arch=x86_64",
-        "pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=x86_64",
-        "pkg:apk/alpine/ssl_client@1.38.0-r9?arch=x86_64",
-    }
+
 
 
 def test_sqlite_not_affected_is_authoritative_in_decisions_not_release_vex():
@@ -347,38 +332,3 @@ def test_canonical_manifest_remains_distinct_from_scanner_reconstruction():
     vex = release_vex(policy(), evidence(), identity(), GENERATOR, GENERATOR)
     assert vex["statements"][0]["products"][0]["hashes"]["sha-256"] == MANIFEST[7:]
 
-
-
-@pytest.mark.parametrize("package", ["busybox", "busybox-binsh", "ssl_client"])
-def test_busybox_source_advisory_maps_only_documented_binary_packages(package):
-    result = evaluate(
-        grype(gmatch("CVE-2026-140044", package, "1.38.0-r9")),
-        trivy(), evidence(), policy(), identity(),
-    )
-    assert len(result["resolved"]) == 1
-    assert result["resolved"][0]["package"] == package
-    assert not result["unresolved"]
-
-
-@pytest.mark.parametrize("package", ["busybox-extras-openrc", "busybox-httpd", "unrelated"])
-def test_busybox_advisory_rejects_unmapped_binary_package(package):
-    result = evaluate(
-        grype(gmatch("CVE-2026-140044", package, "1.38.0-r9")),
-        trivy(), evidence(), policy(), identity(),
-    )
-    assert not result["resolved"]
-    assert result["unresolved"][0]["package"] == package
-
-
-def test_busybox_vex_declares_source_package_and_only_verified_binary_outputs():
-    current_policy = policy()
-    digest = "sha256:" + hashlib.sha256(json.dumps(current_policy, sort_keys=True).encode()).hexdigest()
-    vex = release_vex(current_policy, evidence(), identity(), digest, GENERATOR)
-    statement = next(row for row in vex["statements"] if row["vulnerability"]["name"] == "CVE-2026-140044")
-    product = statement["products"][0]
-    assert {row["@id"] for row in product["subcomponents"]} == {
-        "pkg:apk/alpine/busybox@1.38.0-r9?arch=x86_64",
-        "pkg:apk/alpine/busybox-binsh@1.38.0-r9?arch=x86_64",
-        "pkg:apk/alpine/ssl_client@1.38.0-r9?arch=x86_64",
-    }
-    assert "busybox source package" in statement["impact_statement"].lower()
