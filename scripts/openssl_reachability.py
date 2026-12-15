@@ -17,21 +17,22 @@ else:
     from strict_json import loads as strict_json_loads
 
 APP = Path("/app")
+SITE_PACKAGES = Path("/opt/venv/lib/python3.15/site-packages")
 
 
-def source_inventory() -> tuple[str, str]:
-    files = sorted(APP.rglob("*.py"))
+def source_inventory(root: Path | None = None) -> tuple[str, str]:
+    source_root = root or APP
+    files = sorted(source_root.rglob("*.py"))
     if not files:
-        raise RuntimeError("application source tree is empty")
+        raise RuntimeError(f"Python source inventory is empty: {source_root}")
     digest = hashlib.sha256()
     chunks = []
     for path in files:
-        relative = path.relative_to(APP).as_posix()
+        relative = path.relative_to(source_root).as_posix()
         raw = path.read_bytes()
         digest.update(relative.encode("utf-8") + b"\0" + raw + b"\0")
         chunks.append(raw.decode("utf-8", errors="replace"))
     return "sha256:" + digest.hexdigest(), "\n".join(chunks)
-
 
 def command_absent(name: str, paths: tuple[str, ...]) -> bool:
     return shutil.which(name) is None and not any(Path(path).exists() for path in paths)
@@ -121,14 +122,16 @@ def main() -> int:
     if not all((no_shell, no_package_manager, no_busybox, no_sqlite_cli, no_pip, no_setuptools)):
         raise RuntimeError("minimal runtime contains a build or shell utility")
 
-    source_digest, source_text = source_inventory()
-    ssl_server_cert_absent = ssl_get_server_certificate_absent(source_text)
+    source_digest, source_text = source_inventory(APP)
+    dependency_digest, dependency_text = source_inventory(SITE_PACKAGES)
+    ssl_server_cert_absent = ssl_get_server_certificate_absent(source_text + "\n" + dependency_text)
     if not ssl_server_cert_absent:
         raise RuntimeError("application source uses the vulnerable ssl.get_server_certificate API")
 
     evidence = {
         "schema": 1,
         "source_tree_sha256": source_digest,
+        "dependency_tree_sha256": dependency_digest,
         "runtime_python": ".".join(map(str, sys.version_info[:3])),
         "runtime_openssl": ssl.OPENSSL_VERSION,
         "runtime_sqlite": sqlite3.sqlite_version,
