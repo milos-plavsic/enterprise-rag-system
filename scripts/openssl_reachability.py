@@ -25,7 +25,7 @@ def source_inventory(root: Path | None = None) -> tuple[str, str]:
     source_root = root or APP
     files = sorted(source_root.rglob("*.py"))
     if not files:
-        raise RuntimeError(f"Python source inventory is empty: {source_root}")
+        raise RuntimeError(f"Python source tree is empty: {source_root}")
     digest = hashlib.sha256()
     chunks = []
     for path in files:
@@ -86,7 +86,7 @@ def ssl_get_server_certificate_absent(source_text: str) -> bool:
 def source_tree_avoids_ssl_get_server_certificate(root: Path) -> bool:
     files = sorted(root.rglob("*.py"))
     if not files:
-        raise RuntimeError(f"Python source inventory is empty: {root}")
+        raise RuntimeError(f"Python source tree is empty: {root}")
     return all(
         ssl_get_server_certificate_absent(path.read_text(encoding="utf-8", errors="replace"))
         for path in files
