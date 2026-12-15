@@ -208,16 +208,26 @@ def main() -> None:
     package_ok = exact_apk("libcrypto3", "3.5.10-r0") and exact_apk("libssl3", "3.5.10-r0")
     if not package_ok or not openssl_version.startswith("OpenSSL 3.5.10 "):
         raise RuntimeError("runtime OpenSSL package/version drift")
-    if sys.version_info[:3] != (3, 13, 18):
+    if sys.version_info[:3] != (3, 15, 3):
         raise RuntimeError("runtime Python version drift")
     pip_version = importlib.metadata.version("pip")
     if pip_version != "26.3.1":
         raise RuntimeError("runtime pip version drift")
+    setuptools_version = importlib.metadata.version("setuptools")
+    if setuptools_version != "84.2.1":
+        raise RuntimeError("runtime setuptools version drift")
     if subprocess.run(["apk", "info", "-e", "krb5-libs"], capture_output=True).returncode == 0:
         raise RuntimeError("unneeded krb5-libs package remains in the runtime image")
-    busybox_packages = {name: "1.38.0-r9" for name in ("busybox", "busybox-binsh", "ssl_client")}
-    if not all(exact_apk(name, version) for name, version in busybox_packages.items()) or not exact_apk("sqlite-libs", "3.54.1-r0"):
-        raise RuntimeError("runtime SQLite and BusyBox packages do not match the fixed Alpine v3.25 revisions")
+    removed_busybox_packages = ("busybox", "busybox-binsh", "ssl_client")
+    if any(
+        subprocess.run(["apk", "info", "-e", name], capture_output=True).returncode == 0
+        for name in removed_busybox_packages
+    ):
+        raise RuntimeError("BusyBox applet packages must be absent from the production runtime")
+    if not exact_apk("sqlite-libs", "3.54.1-r0") or subprocess.run(
+        ["apk", "info", "-e", "apk-tools"], capture_output=True
+    ).returncode != 0:
+        raise RuntimeError("runtime SQLite package mismatch or apk-tools unavailable")
 
     unexpected, invariants = derive_reachability_invariants(
         consumers=consumers,
@@ -241,9 +251,11 @@ def main() -> None:
         "image_user": config.get("User"),
         "image_command": command,
         "packages": {"libcrypto3": "3.5.10-r0", "libssl3": "3.5.10-r0"},
-        "additional_packages": {**busybox_packages, "sqlite-libs": "3.54.1-r0"},
+        "additional_packages": {"sqlite-libs": "3.54.1-r0"},
+        "removed_packages": list(removed_busybox_packages),
         "runtime_python": ".".join(map(str, sys.version_info[:3])),
         "runtime_pip": pip_version,
+        "runtime_setuptools": setuptools_version,
         "python_ssl_api_markers": ssl_api,
         "quic_packages": quic_packages,
         "source_markers": markers,
