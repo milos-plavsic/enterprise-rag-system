@@ -188,13 +188,13 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
             resolved.append({
                 **row,
                 "disposition": "fixed",
-                "evidence": "OpenSSL 3.5.10 official release notes and exact Alpine v3.24 package identity",
+                "evidence": "OpenSSL 3.5.10 official release notes and exact Alpine v3.25 package identity",
             })
         elif exact_busybox:
             resolved.append({
                 **row,
                 "disposition": "fixed",
-                "evidence": "Alpine v3.24 busybox source package fixed at 1.37.0-r32; mapped binary package identity is verified by OSV and Tenable evidence",
+                "evidence": "Alpine v3.25 busybox source package fixed at 1.38.0-r9; mapped binary package identity is verified by OSV and Tenable evidence",
             })
         else:
             unresolved.append(row)
@@ -257,9 +257,9 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             "products": [product],
             "status": "fixed",
             "impact_statement": (
-                "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.24/main/x86_64 " + policy["component"]["version"] + "."
+                "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.25/main/x86_64 " + policy["component"]["version"] + "."
                 if cve in policy["fixed_cves"] else
-                "Fixed in the Alpine v3.24/main/x86_64 BusyBox source package " + busybox_scope["source_purl"] + " at " + busybox_scope["version"] + "; affected binary outputs are explicitly enumerated in the policy."
+                "Fixed in the Alpine v3.25/main/x86_64 BusyBox source package " + busybox_scope["source_purl"] + " at " + busybox_scope["version"] + "; affected binary outputs are explicitly enumerated in the policy."
             ),
             "status_notes": (
                 "Fixed-release evidence is bound to the exact runtime package scope, "
