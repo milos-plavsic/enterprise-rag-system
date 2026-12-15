@@ -35,9 +35,11 @@ def evidence():
     return {
         "schema": 1,
         "source_tree_sha256": "sha256:" + "c" * 64,
+        "runtime_python": "3.13.18",
+        "runtime_pip": "26.3.1",
         "openssl": "OpenSSL 3.5.10 1 Dec 2026",
         "packages": {"libcrypto3": "3.5.10-r0", "libssl3": "3.5.10-r0"},
-        "additional_packages": {"busybox": "1.38.0-r9", "busybox-binsh": "1.38.0-r9", "ssl_client": "1.38.0-r9"},
+        "additional_packages": {"busybox": "1.38.0-r9", "busybox-binsh": "1.38.0-r9", "ssl_client": "1.38.0-r9", "sqlite-libs": "3.54.1-r0"},
         "invariants": {"sqlite_cli_absent": True, "sqlite_runtime_patched": True},
     }
 
@@ -231,6 +233,25 @@ def test_busybox_fixed_scope_requires_exact_runtime_packages_and_scanner_identit
     )
     assert unresolved["unresolved"][0]["version"] == "1.37.0-r31"
 
+
+
+def test_runtime_python_and_pip_versions_are_mandatory():
+    broken = evidence()
+    broken["runtime_python"] = "3.12.16"
+    with pytest.raises(ValueError, match="runtime Python or pip"):
+        evaluate(grype(), trivy(), broken, policy(), identity())
+
+    broken = evidence()
+    broken["runtime_pip"] = "25.0.1"
+    with pytest.raises(ValueError, match="runtime Python or pip"):
+        evaluate(grype(), trivy(), broken, policy(), identity())
+
+
+def test_runtime_sqlite_package_version_is_mandatory():
+    broken = evidence()
+    broken["additional_packages"]["sqlite-libs"] = "3.54.1-r2"
+    with pytest.raises(ValueError, match="runtime SQLite package evidence"):
+        evaluate(grype(), trivy(), broken, policy(), identity())
 
 def test_runtime_package_pair_and_library_version_are_mandatory():
     broken = evidence()
