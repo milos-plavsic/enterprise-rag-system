@@ -19,7 +19,11 @@
       "version": "3.15.3_git20261211-r0",
       "type": "apk",
       "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
-      "purl_package": "python-3.15-runtime"
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ]
     },
     {
       "id": "CVE-2026-16052",
@@ -27,7 +31,11 @@
       "version": "3.15.3_git20261211-r0",
       "type": "apk",
       "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
-      "purl_package": "python-3.15-runtime"
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ]
     }
   ],
   "not_affected_cves": [
@@ -38,7 +46,11 @@
       "type": "apk",
       "justification": "vulnerable_code_not_in_execute_path",
       "evidence": "The application source contains no call to ssl.get_server_certificate; the runtime evidence independently verifies this source condition.",
-      "purl_package": "python-3.15-runtime"
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ]
     },
     {
       "id": "CVE-2026-119586",
