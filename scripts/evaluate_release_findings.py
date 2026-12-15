@@ -1,7 +1,7 @@
-"""Apply exact, upstream-fixed OpenSSL release evidence to both image scanners.
+"""Account for every recognized scanner finding and apply exact release evidence.
 
-Only the exact Alpine v3.24/main/x86_64 OpenSSL package pair at 3.5.10-r0
-can close the enumerated upstream 3.5.10 CVEs. All other findings fail closed.
+Only explicitly evidenced package scopes can be resolved. Findings at every
+recognized severity remain in the receipt; all other findings fail closed.
 """
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ if __package__:
 else:
     from strict_json import loads as strict_json_loads
 
-BLOCKING = {"high", "critical", "unknown"}
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 EXPECTED_BUSYBOX_PACKAGES = ("busybox", "busybox-binsh", "ssl_client")
@@ -112,11 +111,10 @@ def _grype_rows(report: dict) -> list[dict]:
     for match in matches:
         vuln, pkg = match["vulnerability"], match["artifact"]
         sev = severity(vuln["severity"])
-        if sev in BLOCKING:
-            rows.append({
+        rows.append({
                 "scanner": "grype", "id": vuln["id"], "severity": sev,
                 "package": pkg["name"], "version": pkg["version"], "type": pkg["type"],
-            })
+        })
     return rows
 
 
@@ -136,11 +134,10 @@ def _trivy_rows(report: dict) -> list[dict]:
         package_type = "apk" if result.get("Class") == "os-pkgs" and result.get("Type") == "alpine" else str(result.get("Type"))
         for vuln in vulnerabilities:
             sev = severity(vuln["Severity"])
-            if sev in BLOCKING:
-                rows.append({
+            rows.append({
                     "scanner": "trivy", "id": vuln["VulnerabilityID"], "severity": sev,
                     "package": vuln["PkgName"], "version": vuln["InstalledVersion"], "type": package_type,
-                })
+            })
     return rows
 
 

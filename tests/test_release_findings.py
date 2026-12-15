@@ -136,6 +136,30 @@ def test_exact_evidence_resolves_both_scanners_as_fixed():
     assert all(row["disposition"] == "fixed" for row in result["resolved"])
 
 
+@pytest.mark.parametrize("severity", ["negligible", "low", "medium", "high", "critical", "unknown"])
+def test_every_recognized_severity_is_preserved_as_resolved_or_unresolved(severity):
+    # A finding outside every exact fixed/not-affected scope must never vanish
+    # merely because its scanner severity is below the release-blocking cutoff.
+    grype_row = gmatch("CVE-2099-9999", "unrelated-grype", "1.0", severity, "apk")
+    trivy_row = tmatch("CVE-2099-9999", "unrelated-trivy", "1.0", severity.upper())
+    result = evaluate(grype(grype_row), trivy(trivy_row), evidence(), policy(), identity())
+
+    assert len(result["unresolved"]) == 2
+    assert {row["scanner"] for row in result["unresolved"]} == {"grype", "trivy"}
+    assert {row["severity"] for row in result["unresolved"]} == {severity}
+
+
+def test_low_and_medium_findings_in_exact_fixed_scope_are_still_accounted_for():
+    result = evaluate(
+        grype(gmatch("CVE-2026-124709", "libssl3", "3.5.10-r0", "Medium")),
+        trivy(tmatch("CVE-2026-124709", "libcrypto3", "3.5.10-r0", "LOW")),
+        evidence(), policy(), identity(),
+    )
+    assert len(result["resolved"]) == 2
+    assert {row["severity"] for row in result["resolved"]} == {"medium", "low"}
+    assert not result["unresolved"]
+
+
 def test_sqlite_disposition_requires_runtime_invariants():
     result = evaluate(
         grype(gmatch("CVE-2026-119586", "sqlite-libs", "3.54.1-r0")),
