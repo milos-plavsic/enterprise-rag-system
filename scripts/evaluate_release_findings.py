@@ -43,6 +43,25 @@ def _sbom_packages(sbom: dict) -> set[tuple[str, str]]:
     return result
 
 
+def validate_dockerfile(policy: dict, dockerfile_raw: bytes) -> str:
+    try:
+        dockerfile_text = dockerfile_raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Dockerfile is not UTF-8") from exc
+    from_lines = [
+        line.strip()
+        for line in dockerfile_text.splitlines()
+        if line.strip().startswith("FROM ")
+    ]
+    expected = [
+        f"FROM {policy['base_images']['build']} AS build",
+        f"FROM {policy['base_images']['runtime']} AS runtime",
+    ]
+    if from_lines != expected:
+        raise ValueError("Dockerfile FROM stages do not match the exact reviewed base-image digests")
+    return "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest()
+
+
 def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[str, str]]]:
     if policy.get("schema") != 1 or evidence.get("schema") != 1:
         raise ValueError("unsupported evidence or policy schema")
@@ -204,8 +223,9 @@ def _match_scope(row: dict, scope: dict) -> bool:
     )
 
 
-def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: dict, sbom: dict) -> dict:
+def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: dict, sbom: dict, dockerfile_raw: bytes) -> dict:
     policy, _ = _policy(policy, evidence, sbom)
+    dockerfile_sha256 = validate_dockerfile(policy, dockerfile_raw)
     config = identity.get("config_digest")
     manifest = identity.get("manifest_digest")
     if not isinstance(config, str) or not DIGEST.fullmatch(config):
@@ -252,9 +272,9 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
     }
 
 
-def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str, sbom_sha256: str) -> dict:
-    if not DIGEST.fullmatch(policy_sha256) or not DIGEST.fullmatch(generator_sha256) or not DIGEST.fullmatch(sbom_sha256):
-        raise ValueError("invalid policy, generator or SBOM digest")
+def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str, sbom_sha256: str, dockerfile_sha256: str) -> dict:
+    if any(not DIGEST.fullmatch(value) for value in (policy_sha256, generator_sha256, sbom_sha256, dockerfile_sha256)):
+        raise ValueError("invalid policy, generator, SBOM or Dockerfile digest")
     manifest = identity.get("manifest_digest")
     if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
         raise ValueError("invalid manifest digest")
@@ -263,7 +283,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
         raise ValueError("invalid product identifier")
 
     doc_hash = hashlib.sha256("|".join([
-        manifest, policy_sha256, sbom_sha256, evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
+        manifest, policy_sha256, sbom_sha256, dockerfile_sha256, evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
     ]).encode()).hexdigest()
     statements = []
     scopes = [(item, "fixed") for item in policy["fixed_cves"]] + [
@@ -317,7 +337,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
     }
 
 
-def input_evidence_sha256(grype_raw: bytes, trivy_raw: bytes, runtime_raw: bytes, policy_raw: bytes, identity_raw: bytes, sbom_raw: bytes, generator_raw: bytes) -> dict[str, str]:
+def input_evidence_sha256(grype_raw: bytes, trivy_raw: bytes, runtime_raw: bytes, policy_raw: bytes, identity_raw: bytes, sbom_raw: bytes, dockerfile_raw: bytes, generator_raw: bytes) -> dict[str, str]:
     return {
         "grype_report": "sha256:" + hashlib.sha256(grype_raw).hexdigest(),
         "trivy_report": "sha256:" + hashlib.sha256(trivy_raw).hexdigest(),
@@ -325,6 +345,7 @@ def input_evidence_sha256(grype_raw: bytes, trivy_raw: bytes, runtime_raw: bytes
         "release_policy": "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         "image_identity": "sha256:" + hashlib.sha256(identity_raw).hexdigest(),
         "sbom_report": "sha256:" + hashlib.sha256(sbom_raw).hexdigest(),
+        "dockerfile": "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest(),
         "decision_generator": "sha256:" + hashlib.sha256(generator_raw).hexdigest(),
     }
 
@@ -337,6 +358,7 @@ def main() -> int:
     parser.add_argument("policy", type=Path)
     parser.add_argument("identity", type=Path)
     parser.add_argument("--sbom", type=Path, required=True)
+    parser.add_argument("--dockerfile", type=Path, required=True)
     parser.add_argument("decisions", type=Path)
     parser.add_argument("vex", type=Path)
     args = parser.parse_args()
@@ -347,6 +369,7 @@ def main() -> int:
     policy_raw = args.policy.read_bytes()
     identity_raw = args.identity.read_bytes()
     sbom_raw = args.sbom.read_bytes()
+    dockerfile_raw = args.dockerfile.read_bytes()
     generator_raw = Path(__file__).read_bytes()
     grype = strict_json_loads(grype_raw)
     trivy = strict_json_loads(trivy_raw)
@@ -355,18 +378,20 @@ def main() -> int:
     identity = strict_json_loads(identity_raw)
     sbom = strict_json_loads(sbom_raw)
 
-    decisions = evaluate(grype, trivy, evidence, policy, identity, sbom)
+    decisions = evaluate(grype, trivy, evidence, policy, identity, sbom, dockerfile_raw)
     decisions["input_evidence_sha256"] = input_evidence_sha256(
-        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, sbom_raw, generator_raw
+        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, sbom_raw, dockerfile_raw, generator_raw
     )
     args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     generator_sha256 = "sha256:" + hashlib.sha256(generator_raw).hexdigest()
     sbom_sha256 = "sha256:" + hashlib.sha256(sbom_raw).hexdigest()
+    dockerfile_sha256 = "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest()
     vex = release_vex(
         policy, evidence, identity,
         "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         generator_sha256,
         sbom_sha256,
+        dockerfile_sha256,
     )
     args.vex.write_text(json.dumps(vex, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for row in decisions["unresolved"]:
