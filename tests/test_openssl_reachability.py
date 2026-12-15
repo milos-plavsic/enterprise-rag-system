@@ -32,9 +32,16 @@ def test_source_inventory_fails_closed_when_application_tree_is_empty(tmp_path, 
 
 def test_ssl_get_server_certificate_is_detected_in_source():
     assert reachability.ssl_get_server_certificate_absent("import ssl\nssl.create_default_context()")
-    assert not reachability.ssl_get_server_certificate_absent("ssl.get_server_certificate(host)")
-    assert not reachability.ssl_get_server_certificate_absent("get_server_certificate(host)")
+    assert not reachability.ssl_get_server_certificate_absent("import ssl\nssl.get_server_certificate(host)")
+    assert not reachability.ssl_get_server_certificate_absent("from ssl import get_server_certificate as get_cert\nget_cert(host)")
+    assert not reachability.ssl_get_server_certificate_absent('getattr(ssl, "get_server_certificate")(host)')
 
+
+def test_source_tree_api_scan_covers_installed_dependencies(tmp_path):
+    (tmp_path / "safe.py").write_text("import ssl\nssl.create_default_context()\n")
+    assert reachability.source_tree_avoids_ssl_get_server_certificate(tmp_path)
+    (tmp_path / "unsafe.py").write_text("import ssl\nssl.get_server_certificate(host)\n")
+    assert not reachability.source_tree_avoids_ssl_get_server_certificate(tmp_path)
 
 def test_command_absent_checks_path_and_known_locations(monkeypatch, tmp_path):
     monkeypatch.setattr(reachability.shutil, "which", lambda _name: None)
