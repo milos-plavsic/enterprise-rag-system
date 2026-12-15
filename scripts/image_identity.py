@@ -147,6 +147,17 @@ def archive_identity(path: Path, expected_ref: str) -> dict:
                     })
                 config_media_type = archived_config.get("mediaType")
                 manifest_media_type = canonical_manifest_data.get("mediaType")
+                rootfs = config.get("rootfs")
+                rootfs_diff_ids = rootfs.get("diff_ids") if isinstance(rootfs, dict) else None
+                if (
+                    not isinstance(rootfs_diff_ids, list)
+                    or len(rootfs_diff_ids) != verified_layer_count
+                ):
+                    raise ValueError("archive rootfs diff IDs do not match verified OCI layers")
+                rootfs_diff_ids = [
+                    _digest(value, f"archive rootfs diff ID {index}")
+                    for index, value in enumerate(rootfs_diff_ids)
+                ]
     except OSError as exc:
         raise ValueError("cannot read Docker image archive") from exc
 
@@ -160,6 +171,7 @@ def archive_identity(path: Path, expected_ref: str) -> dict:
         "config_media_type": config_media_type,
         "manifest_media_type": manifest_media_type,
         "manifest_layers": manifest_layers,
+        "rootfs_diff_ids": rootfs_diff_ids,
     }
 
 
@@ -270,6 +282,12 @@ def identity(
         or len(scanner_layers) > 128
     ):
         raise ValueError("Grype and archive manifest layer counts differ")
+    rootfs_diff_ids = archive_receipt.get("rootfs_diff_ids")
+    if (
+        not isinstance(rootfs_diff_ids, list)
+        or len(rootfs_diff_ids) != len(archived_layers)
+    ):
+        raise ValueError("archive rootfs diff IDs do not match verified OCI layers")
     allowed_layer_types = {
         "application/vnd.oci.image.layer.v1.tar",
         "application/vnd.oci.image.layer.v1.tar+gzip",
@@ -278,22 +296,31 @@ def identity(
         "application/vnd.docker.image.rootfs.diff.tar.gzip",
         "application/vnd.docker.image.rootfs.diff.tar.zstd",
     }
-    for index, (scanner_layer, archive_layer) in enumerate(zip(scanner_layers, archived_layers)):
+    for index, (scanner_layer, archive_layer, rootfs_diff_id) in enumerate(
+        zip(scanner_layers, archived_layers, rootfs_diff_ids)
+    ):
         if not isinstance(scanner_layer, dict) or not isinstance(archive_layer, dict):
             raise ValueError(f"invalid Grype or archive layer descriptor {index}")
-        _digest(scanner_layer.get("digest"), f"Grype layer {index} digest")
+        scanner_digest = _digest(scanner_layer.get("digest"), f"Grype layer {index} digest")
+        expected_diff_id = _digest(rootfs_diff_id, f"archive rootfs diff ID {index}")
+        if scanner_digest != expected_diff_id:
+            raise ValueError(
+                f"Grype layer {index} digest does not match the corresponding archive rootfs diff ID"
+            )
         if type(scanner_layer.get("size")) is not int or scanner_layer["size"] <= 0:
             raise ValueError(f"invalid Grype layer {index} size")
         if scanner_layer.get("mediaType") not in allowed_layer_types:
             raise ValueError(f"unsupported Grype layer {index} media type")
-        if (
-            scanner_layer["size"] != archive_layer.get("size")
-            or scanner_layer["mediaType"] != archive_layer.get("mediaType")
-        ):
-            raise ValueError(f"Grype and archive layer descriptor {index} differs")
-        # Grype reconstructs a manifest from the scanned image. Its layer digests
-        # are not required to equal Docker archive compressed-blob digests.
+        if scanner_layer["size"] != archive_layer.get("size"):
+            raise ValueError(f"Grype and archive layer {index} sizes differ")
+        # Grype's reconstructed manifest may describe a layer as gzip while
+        # the OCI archive stores the same uncompressed layer in zstd form.
+        # The scanner digest is therefore bound to the config's ordered
+        # rootfs diff ID, while the archive's compressed blob digest and bytes
+        # are independently verified by verify_oci_archive().
         _digest(archive_layer.get("digest"), f"archive layer {index} digest")
+        if archive_layer.get("mediaType") not in allowed_layer_types:
+            raise ValueError(f"unsupported archive layer {index} media type")
 
     if target.get("mediaType") != scanner_media_type:
         raise ValueError("Grype target and embedded manifest media types differ")
@@ -329,6 +356,7 @@ def identity(
         "manifest_digest": canonical_manifest,
         "scanner_manifest_digest": scanner_manifest_digest,
         "verified_layer_count": archive_receipt["verified_layer_count"],
+        "rootfs_diff_ids": rootfs_diff_ids,
         "config_digest": config,
         "buildx_manifest_digest": build_manifest,
         "buildx_descriptor_digest": (
