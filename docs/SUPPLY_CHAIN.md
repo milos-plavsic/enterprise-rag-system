@@ -137,11 +137,11 @@ that scans a saved image archive without the Docker socket, source-tree mount,
 credentials or network access during the scan. Both raw reports are retained.
 `scripts/compare_image_scans.py` records discrepancies but cannot waive them.
 
-Two OpenVEX v0.2.0 documents are produced when findings exist. The
-investigation document keeps every scanner finding, across severities,
-`under_investigation`; a clean scan emits no empty VEX document. The reviewed
-release VEX is produced only when the exact source-controlled disposition
-scope, SBOM and runtime evidence match. Both documents are validated against
+An investigation OpenVEX v0.2.0 document is emitted when findings exist. It
+keeps every scanner finding, across severities, `under_investigation`; a clean
+scan emits no empty VEX document. The reviewed release VEX is produced only
+when the exact source-controlled disposition scope, SBOM and runtime evidence
+match. Both documents are validated against
 the official OpenVEX v0.2.0 JSON Schema fetched from immutable specification
 commit `50abcfe257f1fc36ded2a17cc78e25821958cca2`. Validation runs offline
 with a digest-pinned Sourcemeta JSON Schema engine and format assertions
