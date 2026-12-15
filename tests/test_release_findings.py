@@ -221,10 +221,10 @@ def test_busybox_packages_must_be_absent_and_any_finding_stays_unresolved():
 
 
 
-def test_runtime_python_and_pip_versions_are_mandatory():
+def test_runtime_python_and_packaging_tool_versions_are_mandatory():
     broken = evidence()
     broken["runtime_python"] = "3.13.18"
-    with pytest.raises(ValueError, match="runtime Python or pip"):
+    with pytest.raises(ValueError, match="runtime Python or packaging-tool"):
         evaluate(grype(), trivy(), broken, policy(), identity())
 
     broken = evidence()
