@@ -17,7 +17,7 @@ else:
     from strict_json import loads as strict_json_loads
 
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}\\Z")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 PACKAGE_TYPES = {"apk", "wolfi"}
 PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
 
