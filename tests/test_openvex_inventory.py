@@ -41,7 +41,7 @@ def identity():
 
 
 def test_grouped_manifest_bound_investigation_is_deterministic():
-    raw = report(match(), match(name="libcrypto3"), match(), match(severity="Low"))
+    raw = report(match(), match(name="libcrypto3"), match(), match(severity="Low"), match(ident="CVE-2026-123456", name="python-3.15", severity="Medium"))
     first = investigation(raw, identity(), REPORT, GENERATOR)
     second = investigation(copy.deepcopy(raw), copy.deepcopy(identity()), REPORT, GENERATOR)
     assert first == second
@@ -51,7 +51,7 @@ def test_grouped_manifest_bound_investigation_is_deterministic():
     assert first["timestamp"] == STAMP
     assert first["version"] == 1
     assert GENERATOR in first["tooling"]
-    assert len(first["statements"]) == 1
+    assert len(first["statements"]) == 2
     statement = first["statements"][0]
     assert statement["timestamp"] == STAMP
     assert statement["status"] == "under_investigation"
@@ -60,6 +60,8 @@ def test_grouped_manifest_bound_investigation_is_deterministic():
     assert "libssl3/3.5.9-r1/apk" in statement["status_notes"]
     assert REPORT in statement["status_notes"]
     assert "justification" not in statement
+    medium = next(row for row in first["statements"] if row["vulnerability"]["name"] == "CVE-2026-123456")
+    assert "python-3.15" in medium["status_notes"]
 
 
 def test_generator_or_report_change_changes_document_id():
