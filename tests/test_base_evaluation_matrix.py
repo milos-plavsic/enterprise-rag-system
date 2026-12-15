@@ -80,11 +80,13 @@ def test_dpkg_probe_uses_standard_status_database_for_all_debian_candidates() ->
         "- name: Exercise identical deployment smoke", 1
     )[0]
 
-    assert 'Path("/var/lib/dpkg/status").read_text()' in runtime_step
-    assert 'status.d/libsqlite3-0' not in runtime_step
-    assert 'line.startswith("Version:")' in runtime_step
-    assert 'line.startswith("Status:")' in runtime_step
+    assert 'scripts/debian_package_status.py:/tmp/debian_package_status.py:ro' in runtime_step
+    assert 'from debian_package_status import parse_status' in runtime_step
+    assert 'parse_status(Path("/var/lib/dpkg/status").read_text(), "libsqlite3-0")' in runtime_step
     assert 'state=="install ok installed"' in runtime_step
+    assert 'status.d/libsqlite3-0' not in runtime_step
+    assert 'line.startswith("Version:")' not in runtime_step
+    assert 'line.startswith("Status:")' not in runtime_step
 
 
 def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> None:
