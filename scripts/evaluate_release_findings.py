@@ -20,6 +20,7 @@ SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 PACKAGE_TYPES = {"apk", "wolfi"}
 PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
+EXPECTED_PYTHON_SOURCE_COMMIT = "3f91effd72e814adca4b4694cd35b8d670cec97d"
 
 
 def severity(value: object) -> str:
@@ -68,8 +69,8 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         if (name, version) not in packages:
             raise ValueError(f"runtime SBOM does not contain exact package {name}={version}")
     source_commit = policy.get("python_source_commit")
-    if not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit):
-        raise ValueError("Python source commit missing from policy")
+    if source_commit != EXPECTED_PYTHON_SOURCE_COMMIT:
+        raise ValueError("Python source commit differs from the reviewed Chainguard build")
     if ("cpython", source_commit) not in packages:
         raise ValueError("runtime SBOM does not bind the Python package to the reviewed CPython source commit")
 
