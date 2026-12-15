@@ -18,10 +18,6 @@ else:
 
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-EXPECTED_BUSYBOX_PACKAGES = ("busybox", "busybox-binsh", "ssl_client")
-EXPECTED_BUSYBOX_SOURCE_PACKAGE = "busybox"
-EXPECTED_BUSYBOX_SOURCE_PURL = "pkg:apk/alpine/busybox?arch=source"
-EXPECTED_BUSYBOX_CVE = "CVE-2026-140044"
 EXPECTED_OPENSSL_CVES = frozenset({
     "CVE-2026-35190", "CVE-2026-84785", "CVE-2026-84786",
     "CVE-2026-88822", "CVE-2026-88823", "CVE-2026-95691",
@@ -63,32 +59,17 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
     for cve in fixed:
         if not isinstance(cve, str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", cve):
             raise ValueError("invalid fixed CVE identifier")
-    busybox_scope = policy.get("additional_fixed_components")
-    expected_busybox = [{
-        "source_package": EXPECTED_BUSYBOX_SOURCE_PACKAGE,
-        "source_purl": EXPECTED_BUSYBOX_SOURCE_PURL,
-        "binary_packages": list(EXPECTED_BUSYBOX_PACKAGES),
-        "version": "1.38.0-r9",
-        "type": "apk",
-        "branch": "v3.25",
-        "repository": "main",
-        "architecture": "x86_64",
-        "fixed_cves": [EXPECTED_BUSYBOX_CVE],
-        "reviewed_against": "https://security.alpinelinux.org/vuln/CVE-2026-140044",
-        "package_mapping_evidence": [
-            "https://osv.dev/vulnerability/ALPINE-CVE-2026-140044",
-            "https://www.tenable.com/plugins/container-security/486245",
-        ],
-    }]
-    if busybox_scope != expected_busybox:
-        raise ValueError("BusyBox fixed scope differs from the reviewed Alpine v3.25 release")
-    if evidence.get("runtime_python") != "3.13.18" or evidence.get("runtime_pip") != "26.3.1":
-        raise ValueError("runtime Python or pip version differs from the reviewed patched release")
+    if evidence.get("runtime_python") != "3.15.3" or evidence.get("runtime_pip") != "26.3.1" or evidence.get("runtime_setuptools") != "84.2.1":
+        raise ValueError("runtime Python or packaging-tool versions differ from the reviewed patched releases")
     additional = evidence.get("additional_packages")
     if not isinstance(additional, dict) or additional.get("sqlite-libs") != "3.54.1-r0":
         raise ValueError("runtime SQLite package evidence does not match the exact Alpine v3.25 release")
-    if not isinstance(additional, dict) or any(additional.get(name) != "1.38.0-r9" for name in EXPECTED_BUSYBOX_PACKAGES):
-        raise ValueError("runtime BusyBox package evidence does not match the exact fixed package family")
+    if evidence.get("removed_packages") != ["busybox", "busybox-binsh", "ssl_client"]:
+        raise ValueError("runtime evidence does not prove removal of all BusyBox applet packages")
+    if any(name in additional for name in ("busybox", "busybox-binsh", "ssl_client")):
+        raise ValueError("BusyBox applet package remains in runtime package evidence")
+    if policy.get("additional_fixed_components", []) != []:
+        raise ValueError("unexpected additional fixed-component dispositions")
     packages = component["packages"]
     runtime_packages = evidence.get("packages")
     if not isinstance(runtime_packages, dict) or any(runtime_packages.get(name) != component["version"] for name in packages):
@@ -175,13 +156,6 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
             and row["version"] == policy["component"]["version"]
             and row["type"] == policy["component"]["type"]
         )
-        busybox = policy["additional_fixed_components"][0]
-        exact_busybox = (
-            row["id"] in busybox["fixed_cves"]
-            and row["package"] in busybox["binary_packages"]
-            and row["version"] == busybox["version"]
-            and row["type"] == busybox["type"]
-        )
         if exact_sqlite and sqlite_ok:
             resolved.append({**row, "disposition": "not_affected", "evidence": "sqlite_cli_absent_and_runtime_patched"})
         elif exact_openssl:
@@ -189,12 +163,6 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
                 **row,
                 "disposition": "fixed",
                 "evidence": "OpenSSL 3.5.10 official release notes and exact Alpine v3.25 package identity",
-            })
-        elif exact_busybox:
-            resolved.append({
-                **row,
-                "disposition": "fixed",
-                "evidence": "Alpine v3.25 busybox source package fixed at 1.38.0-r9; mapped binary package identity is verified by OSV and Tenable evidence",
             })
         else:
             unresolved.append(row)
@@ -219,14 +187,9 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
     product_id = identity.get("product_id")
     if not isinstance(product_id, str) or not product_id.startswith("https://github.com/") or not product_id.endswith("/" + manifest.split(":", 1)[1]):
         raise ValueError("invalid product identifier")
-    busybox_scope = policy["additional_fixed_components"][0]
     fixed_scopes = [
-        (cve, packages, policy["component"]["version"])
+        (cve, policy["component"]["packages"], policy["component"]["version"])
         for cve in sorted(policy["fixed_cves"])
-        for packages in [policy["component"]["packages"]]
-    ] + [
-        (cve, busybox_scope["binary_packages"], busybox_scope["version"])
-        for cve in sorted(busybox_scope["fixed_cves"])
     ]
     stable = "|".join([
         manifest, policy_sha256, evidence["source_tree_sha256"], generator_sha256,
@@ -257,9 +220,8 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             "products": [product],
             "status": "fixed",
             "impact_statement": (
-                "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.25/main/x86_64 " + policy["component"]["version"] + "."
-                if cve in policy["fixed_cves"] else
-                "Fixed in the Alpine v3.25/main/x86_64 BusyBox source package " + busybox_scope["source_purl"] + " at " + busybox_scope["version"] + "; affected binary outputs are explicitly enumerated in the policy."
+                "Fixed in upstream OpenSSL 3.5.10 and packaged as Alpine v3.25/main/x86_64 "
+                + policy["component"]["version"] + "."
             ),
             "status_notes": (
                 "Fixed-release evidence is bound to the exact runtime package scope, "
