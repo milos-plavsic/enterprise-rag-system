@@ -184,7 +184,7 @@ def _trivy_rows(report: dict) -> list[dict]:
 
 
 def _match_scope(row: dict, scope: dict) -> bool:
-    packages = scope.get("packages", [scope.get("package")])
+    packages = scope.get("scanner_packages", scope.get("packages", [scope.get("package")]))
     return (
         row["id"] == scope.get("id")
         and row["package"] in packages
