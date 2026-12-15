@@ -1,85 +1,62 @@
+import json
+
 import pytest
 
-from scripts.openssl_reachability import (
-    REACHABILITY_SCOPE_LIMITATION,
-    SOURCE_MARKERS,
-    derive_reachability_invariants,
-)
+from scripts import openssl_reachability as reachability
 
 
-def observations(**overrides):
-    values = {
-        "consumers": [
-            {"path": "/usr/local/lib/python3.15/lib-dynload/_ssl.cpython-315-x86_64-linux-musl.so"},
-            {"path": "/usr/local/lib/python3.15/lib-dynload/_hashlib.cpython-315-x86_64-linux-musl.so"},
-        ],
-        "cryptography_maps": [],
-        "markers": {name: [] for name in SOURCE_MARKERS},
-        "quic_packages": [],
-        "ssl_api": [],
-        "command": ["uvicorn", "--http", "h11"],
-        "protocol_index": 1,
-        "sqlite_version": "3.54.1",
-        "sqlite_cli_absent": True,
-    }
-    values.update(overrides)
-    return values
+def test_source_inventory_hashes_relative_paths_and_contents(tmp_path, monkeypatch):
+    monkeypatch.setattr(reachability, "APP", tmp_path)
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "module.py").write_text("value = 42\n")
+    digest, source = reachability.source_inventory()
+    assert digest.startswith("sha256:")
+    assert len(digest) == len("sha256:") + 64
+    assert "value = 42" in source
 
 
-def test_permitted_cpython_system_openssl_consumers_are_not_misclassified():
-    unexpected, invariants = derive_reachability_invariants(**observations())
-    assert unexpected == []
-    assert invariants["python_tls_ca_loader_only"] is True
-    assert "_ssl and _hashlib may consume system OpenSSL" in REACHABILITY_SCOPE_LIMITATION
-    assert "not an exclusivity or non-reachability proof" in REACHABILITY_SCOPE_LIMITATION
+def test_source_inventory_fails_closed_when_application_tree_is_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(reachability, "APP", tmp_path)
+    with pytest.raises(RuntimeError, match="source tree is empty"):
+        reachability.source_inventory()
 
 
-def test_unexpected_elf_consumer_disables_observed_tls_loader_invariant():
-    values = observations(consumers=[
-        {"path": "/opt/vendor/lib/unreviewed_tls_extension.so"},
-    ])
-    unexpected, invariants = derive_reachability_invariants(**values)
-    assert unexpected == ["/opt/vendor/lib/unreviewed_tls_extension.so"]
-    assert invariants["python_tls_ca_loader_only"] is False
+def test_ssl_get_server_certificate_is_detected_in_source():
+    assert reachability.ssl_get_server_certificate_absent("import ssl\nssl.create_default_context()")
+    assert not reachability.ssl_get_server_certificate_absent("ssl.get_server_certificate(host)")
+    assert not reachability.ssl_get_server_certificate_absent("get_server_certificate(host)")
 
 
-def test_cryptography_system_openssl_mapping_disables_observed_tls_loader_invariant():
-    values = observations(cryptography_maps=["/lib/libcrypto.so.3"])
-    unexpected, invariants = derive_reachability_invariants(**values)
-    assert unexpected == []
-    assert invariants["python_tls_ca_loader_only"] is False
+def test_command_absent_checks_path_and_known_locations(monkeypatch, tmp_path):
+    monkeypatch.setattr(reachability.shutil, "which", lambda _name: None)
+    assert reachability.command_absent("missing-command", (str(tmp_path / "missing"),))
+    present = tmp_path / "present"
+    present.write_text("x")
+    assert not reachability.command_absent("missing-command", (str(present),))
 
 
-def test_native_code_marker_disables_absence_based_invariants():
-    markers = {name: [] for name in SOURCE_MARKERS}
-    markers["native"] = ["ctypes."]
-    unexpected, invariants = derive_reachability_invariants(**observations(markers=markers))
-    assert unexpected == []
-    assert invariants["python_tls_ca_loader_only"] is False
-    assert invariants["no_dane_api"] is False
-    assert invariants["no_quic_stack"] is False
+def test_command_absent_rejects_command_on_path(monkeypatch):
+    monkeypatch.setattr(reachability.shutil, "which", lambda _name: "/usr/bin/command")
+    assert not reachability.command_absent("command", ())
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"consumers": [{"ldd": "libssl.so.3"}]},
-        {"cryptography_maps": None},
-        {"markers": {"native": []}},
-        {"quic_packages": None},
-        {"ssl_api": None},
-        {"command": ["uvicorn", "--http"]},
-        {"sqlite_version": "unknown"},
-        {"sqlite_cli_absent": None},
-    ],
-)
-def test_incomplete_or_malformed_observations_fail_closed(overrides):
-    with pytest.raises(ValueError):
-        derive_reachability_invariants(**observations(**overrides))
+def test_distribution_absent_checks_installed_metadata(monkeypatch):
+    def missing(_name):
+        raise reachability.importlib.metadata.PackageNotFoundError
+
+    monkeypatch.setattr(reachability.importlib.metadata, "version", missing)
+    assert reachability.distribution_absent("missing-distribution")
+    monkeypatch.setattr(reachability.importlib.metadata, "version", lambda _name: "1.0")
+    assert not reachability.distribution_absent("present-distribution")
 
 
-def test_reachability_caveat_is_explicit_even_when_all_observed_checks_pass():
-    _, invariants = derive_reachability_invariants(**observations())
-    assert all(invariants.values())
-    assert "not exhaustive proofs" in REACHABILITY_SCOPE_LIMITATION
-    assert "exact fixed package release" in REACHABILITY_SCOPE_LIMITATION
+def test_image_config_requires_one_image_and_a_config_object(tmp_path):
+    path = tmp_path / "inspect.json"
+    path.write_text(json.dumps([{"Config": {"User": "65532:65532", "Entrypoint": []}}]))
+    assert reachability.image_config(path)["User"] == "65532:65532"
+    path.write_text(json.dumps([{}, {}]))
+    with pytest.raises(RuntimeError, match="one inspected runtime image"):
+        reachability.image_config(path)
+    path.write_text(json.dumps([{"Config": None}]))
+    with pytest.raises(RuntimeError, match="Docker image config missing"):
+        reachability.image_config(path)
