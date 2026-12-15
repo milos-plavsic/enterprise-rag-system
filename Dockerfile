@@ -11,7 +11,7 @@ COPY requirements-runtime.lock .
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-runtime.lock \
     && python -m pip check \
     && python -m pip uninstall -y pip setuptools \
-    && python -c 'from importlib.metadata import PackageNotFoundError, version; exec("for name in (\'pip\', \'setuptools\'):\n try: version(name)\n except PackageNotFoundError: pass\n else: raise AssertionError(name)")'
+    && python -c 'import importlib.metadata as m; installed = {d.metadata["Name"].lower() for d in m.distributions()}; assert not ({"pip", "setuptools"} & installed)'
 
 COPY app/ app/
 COPY identity_policy.py disaster_recovery.py document_source.py reference_ranking.py reference_answer.py auth_oidc.py pdf_worker.py pdf_transport.py pdf_daemon.py production_admin.py production_store.py production_runtime.py query_intent.py rag_service.py strict_json.py ./
