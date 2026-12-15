@@ -110,6 +110,9 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
             raise ValueError("invalid Python fixed-CVE package scope")
         if item.get("version") != "3.15.3_git20261211-r0" or item.get("type") not in PACKAGE_TYPES:
             raise ValueError("Python fixed-CVE scope is not bound to the exact runtime package")
+        scanner_packages = item.get("scanner_packages", [item["package"]])
+        if not isinstance(scanner_packages, list) or not scanner_packages or not set(scanner_packages).issubset(PYTHON_PACKAGE_NAMES):
+            raise ValueError("Python scanner package aliases are not exact runtime components")
         if not isinstance(item.get("id"), str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", item["id"]):
             raise ValueError("invalid Python fixed-CVE identifier")
         if not isinstance(item.get("reviewed_against"), str) or "docs.python.org/3.15/" not in item["reviewed_against"]:
@@ -134,6 +137,10 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
             raise ValueError("not-affected disposition lacks evidence")
         if item.get("version") not in {"3.15.3_git20261211-r0", "3.55.0-r0"}:
             raise ValueError("not-affected disposition has an unreviewed package version")
+        if item.get("package") in PYTHON_PACKAGE_NAMES:
+            scanner_packages = item.get("scanner_packages", [item["package"]])
+            if not isinstance(scanner_packages, list) or not scanner_packages or not set(scanner_packages).issubset(PYTHON_PACKAGE_NAMES):
+                raise ValueError("Python not-affected scanner package aliases are not exact runtime components")
 
     for field in ("issued_at", "author", "role"):
         value = policy.get(field)
