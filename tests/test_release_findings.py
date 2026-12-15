@@ -74,6 +74,15 @@ def sbom():
     }
 
 
+def dockerfile_raw():
+    p = policy()
+    return (
+        "# syntax=docker/dockerfile:1\\n"
+        f"FROM {p['base_images']['build']} AS build\\n"
+        f"FROM {p['base_images']['runtime']} AS runtime\\n"
+    ).encode()
+
+
 def identity():
     return {
         "config_digest": CONFIG,
@@ -131,7 +140,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
             tmatch("CVE-2026-19552", "python-3.15-runtime", PYTHON_VERSION, "NEGLIGIBLE"),
             tmatch("CVE-2026-119586", "sqlite-libs", "3.55.0-r0", "HIGH"),
         ),
-        evidence(), policy(), identity(), sbom(),
+        evidence(), policy(), identity(), sbom(), dockerfile_raw(),
     )
     assert result["unresolved"] == []
     assert len(result["resolved"]) == 4
@@ -161,7 +170,7 @@ def test_unreviewed_python_cve_remains_unresolved():
     ],
 )
 def test_python_fix_requires_exact_package_version_and_type(match):
-    result = evaluate(grype(match), trivy(), evidence(), policy(), identity(), sbom())
+    result = evaluate(grype(match), trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw())
     assert result["unresolved"][0]["id"] == "CVE-2026-115559"
 
 
@@ -200,7 +209,7 @@ def test_sbom_must_bind_exact_runtime_package_versions(package):
     broken["packages"] = [p for p in broken["packages"] if p["name"] != name]
     broken["packages"].append(package)
     with pytest.raises(ValueError, match="exact package"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken)
+        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
 
 
 def test_sbom_must_exclude_build_and_shell_packages():
@@ -255,6 +264,7 @@ def test_release_vex_binds_runtime_components_and_justifications():
         "sha256:" + hashlib.sha256(b"policy").hexdigest(),
         "sha256:" + hashlib.sha256(b"generator").hexdigest(),
         sbom_digest,
+        "sha256:" + hashlib.sha256(dockerfile_raw()).hexdigest(),
     )
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
     assert set(statements) == {
@@ -274,16 +284,24 @@ def test_release_vex_binds_runtime_components_and_justifications():
     assert statements["CVE-2026-119586"]["products"][0]["subcomponents"][0]["@id"] == sqlite_purl
     assert SOURCE_DIGEST in statements["CVE-2026-19552"]["status_notes"]
     assert sbom_digest in statements["CVE-2026-19552"]["status_notes"]
+    dockerfile_digest = "sha256:" + hashlib.sha256(dockerfile_raw()).hexdigest()
+    assert dockerfile_digest in statements["CVE-2026-19552"]["status_notes"]
     assert evidence()["dependency_tree_sha256"] in statements["CVE-2026-19552"]["status_notes"]
 
 
 def test_evidence_hashes_cover_all_inputs_including_sbom():
-    hashes = input_evidence_sha256(b"g", b"t", b"r", b"p", b"i", b"s", b"c")
+    hashes = input_evidence_sha256(b"g", b"t", b"r", b"p", b"i", b"s", b"d", b"c")
     assert set(hashes) == {
         "grype_report", "trivy_report", "runtime_evidence",
-        "release_policy", "image_identity", "sbom_report", "decision_generator",
+        "release_policy", "image_identity", "sbom_report", "dockerfile", "decision_generator",
     }
     assert hashes["sbom_report"] == "sha256:" + hashlib.sha256(b"s").hexdigest()
+
+
+def test_dockerfile_requires_exact_pinned_build_and_runtime_digests():
+    wrong = dockerfile_raw().replace(b"sha256:dd08", b"sha256:ee08")
+    with pytest.raises(ValueError, match="Dockerfile FROM stages"):
+        evaluate(grype(), trivy(), evidence(), policy(), identity(), sbom(), wrong)
 
 
 def test_policy_review_sources_are_https():
