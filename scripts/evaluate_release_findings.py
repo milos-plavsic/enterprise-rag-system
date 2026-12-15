@@ -267,6 +267,7 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
         "image_manifest_digest": manifest,
         "scanner_manifest_digest": identity["scanner_manifest_digest"],
         "image_config_digest": config,
+        "dockerfile_sha256": dockerfile_sha256,
         "resolved": sorted(resolved, key=lambda x: (x["scanner"], x["id"], x["package"])),
         "unresolved": sorted(unresolved, key=lambda x: (x["scanner"], x["id"], x["package"])),
     }
