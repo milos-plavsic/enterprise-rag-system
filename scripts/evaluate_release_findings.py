@@ -251,9 +251,9 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
     }
 
 
-def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str) -> dict:
-    if not DIGEST.fullmatch(policy_sha256) or not DIGEST.fullmatch(generator_sha256):
-        raise ValueError("invalid policy or generator digest")
+def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str, sbom_sha256: str) -> dict:
+    if not DIGEST.fullmatch(policy_sha256) or not DIGEST.fullmatch(generator_sha256) or not DIGEST.fullmatch(sbom_sha256):
+        raise ValueError("invalid policy, generator or SBOM digest")
     manifest = identity.get("manifest_digest")
     if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
         raise ValueError("invalid manifest digest")
@@ -262,7 +262,7 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
         raise ValueError("invalid product identifier")
 
     doc_hash = hashlib.sha256("|".join([
-        manifest, policy_sha256, evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
+        manifest, policy_sha256, sbom_sha256, evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
     ]).encode()).hexdigest()
     statements = []
     scopes = [(item, "fixed") for item in policy["fixed_cves"]] + [
@@ -360,10 +360,12 @@ def main() -> int:
     )
     args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     generator_sha256 = "sha256:" + hashlib.sha256(generator_raw).hexdigest()
+    sbom_sha256 = "sha256:" + hashlib.sha256(sbom_raw).hexdigest()
     vex = release_vex(
         policy, evidence, identity,
         "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         generator_sha256,
+        sbom_sha256,
     )
     args.vex.write_text(json.dumps(vex, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for row in decisions["unresolved"]:
