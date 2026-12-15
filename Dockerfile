@@ -3,7 +3,7 @@
 FROM python:3.15.3-alpine3.25@sha256:33739afe4a33b86553ae44e38e31b4b587186adadc77d8199a24207188f77a3b AS patched
 
 # Use only the signed Alpine v3.25 stable repository and exact package revisions.
-# The base is Python 3.13.18; v3.25 supplies patched OpenSSL, SQLite and BusyBox.
+# The base is Python 3.15.3; v3.25 supplies patched OpenSSL and SQLite.
 RUN test "$(apk --print-arch)" = x86_64 \
     && apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.25/main \
        'sqlite-libs=3.54.1-r0' \
