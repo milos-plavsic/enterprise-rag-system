@@ -47,7 +47,7 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
         "type": "apk",
         "upstream": "OpenSSL 3.5.10",
         "origin": "openssl",
-        "branch": "v3.24",
+        "branch": "v3.25",
         "repository": "main",
         "architecture": "x86_64",
     }
@@ -55,7 +55,7 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
         raise ValueError("OpenSSL package scope differs from the reviewed Alpine release")
     if policy.get("reviewed_against") != "https://www.openssl-library.org/news/openssl-3.5-notes/":
         raise ValueError("unexpected upstream release-note source")
-    if policy.get("alpine_repository") != "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/":
+    if policy.get("alpine_repository") != "https://dl-cdn.alpinelinux.org/alpine/v3.25/main/x86_64/":
         raise ValueError("unexpected Alpine repository")
     fixed = policy.get("fixed_cves")
     if not isinstance(fixed, list) or set(fixed) != EXPECTED_OPENSSL_CVES or len(fixed) != len(EXPECTED_OPENSSL_CVES):
@@ -68,9 +68,9 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
         "source_package": EXPECTED_BUSYBOX_SOURCE_PACKAGE,
         "source_purl": EXPECTED_BUSYBOX_SOURCE_PURL,
         "binary_packages": list(EXPECTED_BUSYBOX_PACKAGES),
-        "version": "1.37.0-r32",
+        "version": "1.38.0-r9",
         "type": "apk",
-        "branch": "v3.24",
+        "branch": "v3.25",
         "repository": "main",
         "architecture": "x86_64",
         "fixed_cves": [EXPECTED_BUSYBOX_CVE],
@@ -83,7 +83,7 @@ def _policy(policy: dict, evidence: dict) -> tuple[dict, set[str]]:
     if busybox_scope != expected_busybox:
         raise ValueError("BusyBox fixed scope differs from the reviewed Alpine v3.24 release")
     additional = evidence.get("additional_packages")
-    if not isinstance(additional, dict) or any(additional.get(name) != "1.37.0-r32" for name in EXPECTED_BUSYBOX_PACKAGES):
+    if not isinstance(additional, dict) or any(additional.get(name) != "1.38.0-r9" for name in EXPECTED_BUSYBOX_PACKAGES):
         raise ValueError("runtime BusyBox package evidence does not match the exact fixed package family")
     packages = component["packages"]
     runtime_packages = evidence.get("packages")
