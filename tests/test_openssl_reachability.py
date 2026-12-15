@@ -15,6 +15,15 @@ def test_source_inventory_hashes_relative_paths_and_contents(tmp_path, monkeypat
     assert "value = 42" in source
 
 
+def test_source_inventory_accepts_explicit_installed_dependency_root(tmp_path):
+    dependency_root = tmp_path / "site-packages"
+    dependency_root.mkdir()
+    (dependency_root / "dependency.py").write_text("import ssl\\n")
+    digest, source = reachability.source_inventory(dependency_root)
+    assert digest.startswith("sha256:")
+    assert "import ssl" in source
+
+
 def test_source_inventory_fails_closed_when_application_tree_is_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(reachability, "APP", tmp_path)
     with pytest.raises(RuntimeError, match="source tree is empty"):
