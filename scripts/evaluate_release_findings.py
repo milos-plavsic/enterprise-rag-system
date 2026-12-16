@@ -125,7 +125,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     for name, version in expected_runtime_packages.items():
         if (name, version) not in packages:
             raise ValueError(f"runtime SBOM does not contain exact package {name}={version}")
-remove invalid runtime SBOM source check    forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
+    forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
     present_forbidden = sorted(name for name, _ in packages if name.lower() in forbidden_packages)
     if present_forbidden:
         raise ValueError("runtime SBOM contains build or shell packages: " + ", ".join(present_forbidden))
