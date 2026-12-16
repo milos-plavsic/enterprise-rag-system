@@ -114,6 +114,45 @@ def test_rejects_missing_cosign_verified_payload():
         )
 
 
+def test_rejects_attestation_with_additional_subjects():
+    raw = json.loads(verified_payload())
+    statement = json.loads(base64.b64decode(raw["payload"]))
+    statement["subject"].append({
+        "name": "other.example/image",
+        "digest": {"sha256": "a" * 64},
+    })
+    raw["payload"] = base64.b64encode(
+        json.dumps(statement, separators=(",", ":")).encode()
+    ).decode()
+
+    with pytest.raises(ValueError, match="exactly one subject"):
+        extract_verified_sbom(
+            json.dumps(raw).encode(),
+            IMAGE_REF,
+            SOURCE_COMMIT,
+            CERTIFICATE_IDENTITY,
+            CERTIFICATE_ISSUER,
+        )
+
+
+def test_rejects_non_in_toto_attestation_statement():
+    raw = json.loads(verified_payload())
+    statement = json.loads(base64.b64decode(raw["payload"]))
+    statement["_type"] = "https://example.invalid/statement"
+    raw["payload"] = base64.b64encode(
+        json.dumps(statement, separators=(",", ":")).encode()
+    ).decode()
+
+    with pytest.raises(ValueError, match="in-toto statement type"):
+        extract_verified_sbom(
+            json.dumps(raw).encode(),
+            IMAGE_REF,
+            SOURCE_COMMIT,
+            CERTIFICATE_IDENTITY,
+            CERTIFICATE_ISSUER,
+        )
+
+
 def test_rejects_duplicate_cpython_source_packages():
     raw = json.loads(verified_payload())
     statement = json.loads(base64.b64decode(raw["payload"]))
