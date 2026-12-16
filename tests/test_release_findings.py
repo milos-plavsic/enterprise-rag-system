@@ -125,8 +125,8 @@ def base_image_inputs(source_commit=None):
         CHAINGUARD_CERTIFICATE_IDENTITY,
         CHAINGUARD_CERTIFICATE_ISSUER,
     )
-    sbom_raw = (json.dumps(base_sbom, indent=2, sort_keys=True) + "\\n").encode()
-    receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\\n").encode()
+    sbom_raw = (json.dumps(base_sbom, indent=2, sort_keys=True) + "\n").encode()
+    receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode()
     return base_sbom, receipt, sbom_raw, receipt_raw, verified_raw
 
 
@@ -145,7 +145,7 @@ def evaluate_release(
     base_sbom, receipt, base_sbom_raw, receipt_raw, verified_raw = base_image_inputs(base_source_commit)
     if base_receipt_override is not None:
         receipt = base_receipt_override
-        receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\\n").encode()
+        receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode()
     return evaluate_impl(
         grype_data,
         trivy_data,
@@ -358,14 +358,18 @@ def test_release_vex_binds_runtime_components_and_justifications():
     e = evidence()
     i = identity()
     sbom_digest = "sha256:" + hashlib.sha256(b"sbom").hexdigest()
+    base_sbom_raw = base_image_inputs()[2]
+    verified_attestation_raw = base_image_inputs()[4]
+    base_sbom_digest = "sha256:" + hashlib.sha256(base_sbom_raw).hexdigest()
+    verified_attestation_digest = "sha256:" + hashlib.sha256(verified_attestation_raw).hexdigest()
     vex = release_vex(
         p, e, i,
         "sha256:" + hashlib.sha256(b"policy").hexdigest(),
         "sha256:" + hashlib.sha256(b"generator").hexdigest(),
         sbom_digest,
         "sha256:" + hashlib.sha256(dockerfile_raw()).hexdigest(),
-        base_image_inputs()[2] and "sha256:" + hashlib.sha256(base_image_inputs()[2]).hexdigest(),
-        "sha256:" + hashlib.sha256(base_image_inputs()[4]).hexdigest(),
+        base_sbom_digest,
+        verified_attestation_digest,
     )
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
     assert set(statements) == {
