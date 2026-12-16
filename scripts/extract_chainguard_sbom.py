@@ -85,9 +85,15 @@ def extract_verified_sbom(
         if statement is None:
             continue
         payload_count += 1
+        if statement.get("_type") not in {
+            "https://in-toto.io/Statement/v0.1",
+            "https://in-toto.io/Statement/v1",
+        }:
+            raise ValueError("verified attestation has an unsupported in-toto statement type")
         subjects = statement.get("subject")
         if not isinstance(subjects, list):
             continue
+        matching_subjects = []
         for subject in subjects:
             if not isinstance(subject, dict):
                 continue
@@ -96,13 +102,17 @@ def extract_verified_sbom(
             if not isinstance(name, str) or not isinstance(digest, dict):
                 continue
             subject_repository = name.split("@", 1)[0].split(":", 1)[0]
-            if subject_repository != expected_repository or digest.get("sha256") != expected_digest:
-                continue
-            matching_subject_count += 1
-            if statement.get("predicateType") != SPDX_PREDICATE_TYPE:
-                predicate_type_mismatch = True
-                continue
-            matching_statements.append((name, statement))
+            if subject_repository == expected_repository and digest.get("sha256") == expected_digest:
+                matching_subjects.append(name)
+        if not matching_subjects:
+            continue
+        if len(subjects) != 1 or len(matching_subjects) != 1:
+            raise ValueError("verified SPDX attestation must contain exactly one subject")
+        matching_subject_count += 1
+        if statement.get("predicateType") != SPDX_PREDICATE_TYPE:
+            predicate_type_mismatch = True
+            continue
+        matching_statements.append((matching_subjects[0], statement))
 
     if payload_count == 0:
         raise ValueError("verified attestation payload missing")
