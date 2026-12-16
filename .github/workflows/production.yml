@@ -11,6 +11,8 @@ jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      DOCKERFILE_PATH: Dockerfile
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -19,7 +21,8 @@ jobs:
         env:
           BUILDX_METADATA_PROVENANCE: max
         run: >-
-          docker buildx build --platform linux/amd64 --load --provenance=false
+          test -s "$DOCKERFILE_PATH" && sha256sum "$DOCKERFILE_PATH" > rag-dockerfile.sha256 &&
+          docker buildx build --file "$DOCKERFILE_PATH" --platform linux/amd64 --load --provenance=false
           --metadata-file rag-build-metadata.json
           --tag rag-candidate:${GITHUB_SHA} .
       - name: Save exact candidate Docker archive
@@ -127,9 +130,11 @@ jobs:
         id: release_policy
         continue-on-error: true
         run: >-
+          sha256sum --check rag-dockerfile.sha256 &&
           python3 scripts/evaluate_release_findings.py
           rag-grype.json rag-trivy.json rag-openssl-evidence.json
           security/chainguard-python-runtime.json rag-image-identity.json --sbom rag.spdx.json
+          --dockerfile "$DOCKERFILE_PATH"
           rag-release-decisions.json rag-release.openvex.json
       - name: Validate reviewed release OpenVEX against official schema
         id: validate_release_vex
@@ -137,6 +142,7 @@ jobs:
         continue-on-error: true
         run: |
           validator=ghcr.io/sourcemeta/jsonschema:v17.2.1@sha256:7f91686a3a13acf1306e4924b9e1c1d4a672a40846bf00fbd6a6630d282628f7
+          test -s rag-release-decisions.json
           test -s rag-release.openvex.json
           test -s openvex-0.2.0.schema.json
           docker run --rm --platform linux/amd64 --network none --read-only --cap-drop ALL \
@@ -153,7 +159,10 @@ jobs:
             rag-openssl-evidence.json
             rag-release-decisions.json
             rag-release.openvex.json
-          if-no-files-found: warn
+            Dockerfile
+            rag-dockerfile.sha256
+            openvex-0.2.0.schema.json
+          if-no-files-found: error
       - name: Enforce combined fail-closed vulnerability gate
         env:
           POLICY_OUTCOME: ${{ steps.release_policy.outcome }}
@@ -187,6 +196,7 @@ jobs:
             rag-build-metadata.json rag-image-identity.json rag-grype.json rag-trivy.json \
             rag-scan-comparison.json rag-investigation.openvex.json rag-openssl-evidence.json \
             rag-release-decisions.json rag-release.openvex.json \
+            Dockerfile rag-dockerfile.sha256 openvex-0.2.0.schema.json \
             security/chainguard-python-runtime.json > SHA256SUMS
       - name: Verify release checksum manifest
         run: sha256sum --check SHA256SUMS
@@ -207,6 +217,9 @@ jobs:
             rag-openssl-evidence.json
             rag-release-decisions.json
             rag-release.openvex.json
+            Dockerfile
+            rag-dockerfile.sha256
+            openvex-0.2.0.schema.json
             security/chainguard-python-runtime.json
             SHA256SUMS
           if-no-files-found: error
@@ -232,7 +245,7 @@ jobs:
         run: python3 scripts/verify_packaged_image.py rag-image.tar.gz rag-image-identity.json
       - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
         with:
-          subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json, rag.cdx.json, rag-build-metadata.json, rag-image-identity.json, rag-grype.json, rag-trivy.json, rag-scan-comparison.json, rag-investigation.openvex.json, rag-openssl-evidence.json, rag-release-decisions.json, rag-release.openvex.json, security/chainguard-python-runtime.json, SHA256SUMS
+          subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json, rag.cdx.json, rag-build-metadata.json, rag-image-identity.json, rag-grype.json, rag-trivy.json, rag-scan-comparison.json, rag-investigation.openvex.json, rag-openssl-evidence.json, rag-release-decisions.json, rag-release.openvex.json, Dockerfile, rag-dockerfile.sha256, openvex-0.2.0.schema.json, security/chainguard-python-runtime.json, SHA256SUMS
       - name: Verify provenance subjects and source identity cryptographically
         env:
           GH_TOKEN: ${{ github.token }}
