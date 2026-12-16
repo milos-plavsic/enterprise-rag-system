@@ -1,0 +1,44 @@
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "production.yml"
+
+
+def test_production_build_and_release_evaluator_use_the_same_dockerfile():
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "DOCKERFILE_PATH: Dockerfile" in workflow
+    assert 'docker buildx build --file "$DOCKERFILE_PATH"' in workflow
+    assert '--dockerfile "$DOCKERFILE_PATH"' in workflow
+    assert 'sha256sum "$DOCKERFILE_PATH" > rag-dockerfile.sha256' in workflow
+    assert "sha256sum --check rag-dockerfile.sha256" in workflow
+
+
+def test_release_decisions_and_vex_are_required_before_validation():
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "test -s rag-release-decisions.json" in workflow
+    assert "test -s rag-release.openvex.json" in workflow
+    assert "test -s openvex-0.2.0.schema.json" in workflow
+    release_artifact = workflow.split("name: rag-release-security-${{ github.sha }}", 1)[1].split(
+        "- name: Enforce combined fail-closed vulnerability gate", 1
+    )[0]
+    assert "if-no-files-found: error" in release_artifact
+    for required in (
+        "rag-openssl-evidence.json",
+        "rag-release-decisions.json",
+        "rag-release.openvex.json",
+        "Dockerfile",
+        "rag-dockerfile.sha256",
+        "openvex-0.2.0.schema.json",
+    ):
+        assert required in release_artifact
+
+
+def test_exact_release_inputs_are_checksummed_and_attested():
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    for required in (
+        "Dockerfile rag-dockerfile.sha256 openvex-0.2.0.schema.json",
+        "rag-release-decisions.json rag-release.openvex.json",
+    ):
+        assert required in workflow
+    assert "Verify provenance for $subject" in workflow
