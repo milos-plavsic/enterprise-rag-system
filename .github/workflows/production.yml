@@ -272,6 +272,7 @@ jobs:
             rag-build-metadata.json rag-image-identity.json rag-grype.json rag-trivy.json \
             rag-scan-comparison.json rag-investigation.openvex.json rag-openssl-evidence.json \
             rag-release-decisions.json rag-release.openvex.json \
+            Dockerfile rag-dockerfile.sha256 openvex-0.2.0.schema.json \
             security/chainguard-python-runtime.json SHA256SUMS; do
             echo "Verifying signed provenance for $subject"
             gh attestation verify "$subject" \
