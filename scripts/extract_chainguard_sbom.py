@@ -22,7 +22,7 @@ CHAINGUARD_CERTIFICATE_IDENTITY = (
 CHAINGUARD_CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\Z")
 SOURCE_COMMIT = re.compile(r"[0-9a-f]{40}\Z")
-CPYTHON_PURL_PREFIX = "pkg:github/python/cpython.git@"
+CPYTHON_PURL_PREFIX = "pkg:github/python/cpython@"
 
 
 def _records(value: object) -> list[dict]:
