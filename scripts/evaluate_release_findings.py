@@ -13,14 +13,23 @@ from pathlib import Path
 
 if __package__:
     from .strict_json import loads as strict_json_loads
+    from .extract_chainguard_sbom import (
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
+        extract_verified_sbom,
+    )
 else:
     from strict_json import loads as strict_json_loads
+    from extract_chainguard_sbom import (
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
+        extract_verified_sbom,
+    )
 
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 PACKAGE_TYPES = {"apk", "wolfi"}
 PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
-EXPECTED_PYTHON_SOURCE_COMMIT = "3f91effd72e814adca4b4694cd35b8d670cec97d"
 
 
 def severity(value: object) -> str:
@@ -41,6 +50,35 @@ def _sbom_packages(sbom: dict) -> set[tuple[str, str]]:
         if isinstance(name, str) and isinstance(version, str):
             result.add((name, version))
     return result
+
+
+def validate_chainguard_base_image_sbom(
+    policy: dict,
+    base_sbom: dict,
+    receipt: dict,
+    base_sbom_raw: bytes,
+    receipt_raw: bytes,
+    verified_attestation_raw: bytes,
+) -> dict[str, str]:
+    source_commit = policy.get("python_source_commit")
+    expected_sbom, expected_receipt = extract_verified_sbom(
+        verified_attestation_raw,
+        policy["base_images"]["runtime"],
+        source_commit,
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
+    )
+    expected_sbom_raw = (json.dumps(expected_sbom, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    expected_receipt_raw = (json.dumps(expected_receipt, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    if base_sbom != expected_sbom or base_sbom_raw != expected_sbom_raw:
+        raise ValueError("base-image SBOM does not match the verified Chainguard SPDX attestation")
+    if receipt != expected_receipt or receipt_raw != expected_receipt_raw:
+        raise ValueError("base-image SBOM verification receipt does not match the verified attestation")
+    return {
+        "base_image_sbom": "sha256:" + hashlib.sha256(base_sbom_raw).hexdigest(),
+        "base_image_sbom_receipt": "sha256:" + hashlib.sha256(receipt_raw).hexdigest(),
+        "base_image_verified_attestation": "sha256:" + hashlib.sha256(verified_attestation_raw).hexdigest(),
+    }
 
 
 def validate_dockerfile(policy: dict, dockerfile_raw: bytes) -> str:
@@ -87,13 +125,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     for name, version in expected_runtime_packages.items():
         if (name, version) not in packages:
             raise ValueError(f"runtime SBOM does not contain exact package {name}={version}")
-    source_commit = policy.get("python_source_commit")
-    if source_commit != EXPECTED_PYTHON_SOURCE_COMMIT:
-        raise ValueError("Python source commit differs from the reviewed Chainguard build")
-    if ("cpython", source_commit) not in packages:
-        raise ValueError("runtime SBOM does not bind the Python package to the reviewed CPython source commit")
-
-    forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
+remove invalid runtime SBOM source check    forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
     present_forbidden = sorted(name for name, _ in packages if name.lower() in forbidden_packages)
     if present_forbidden:
         raise ValueError("runtime SBOM contains build or shell packages: " + ", ".join(present_forbidden))
@@ -223,8 +255,29 @@ def _match_scope(row: dict, scope: dict) -> bool:
     )
 
 
-def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: dict, sbom: dict, dockerfile_raw: bytes) -> dict:
+def evaluate(
+    grype: dict,
+    trivy: dict,
+    evidence: dict,
+    policy: dict,
+    identity: dict,
+    sbom: dict,
+    dockerfile_raw: bytes,
+    base_image_sbom: dict,
+    base_image_sbom_receipt: dict,
+    base_image_sbom_raw: bytes,
+    base_image_sbom_receipt_raw: bytes,
+    base_image_verified_attestation_raw: bytes,
+) -> dict:
     policy, _ = _policy(policy, evidence, sbom)
+    base_image_evidence = validate_chainguard_base_image_sbom(
+        policy,
+        base_image_sbom,
+        base_image_sbom_receipt,
+        base_image_sbom_raw,
+        base_image_sbom_receipt_raw,
+        base_image_verified_attestation_raw,
+    )
     dockerfile_sha256 = validate_dockerfile(policy, dockerfile_raw)
     config = identity.get("config_digest")
     manifest = identity.get("manifest_digest")
@@ -268,13 +321,28 @@ def evaluate(grype: dict, trivy: dict, evidence: dict, policy: dict, identity: d
         "scanner_manifest_digest": identity["scanner_manifest_digest"],
         "image_config_digest": config,
         "dockerfile_sha256": dockerfile_sha256,
+        **{f"{key}_sha256": value for key, value in base_image_evidence.items()},
+        "python_source_commit": policy["python_source_commit"],
         "resolved": sorted(resolved, key=lambda x: (x["scanner"], x["id"], x["package"])),
         "unresolved": sorted(unresolved, key=lambda x: (x["scanner"], x["id"], x["package"])),
     }
 
 
-def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str, generator_sha256: str, sbom_sha256: str, dockerfile_sha256: str) -> dict:
-    if any(not DIGEST.fullmatch(value) for value in (policy_sha256, generator_sha256, sbom_sha256, dockerfile_sha256)):
+def release_vex(
+    policy: dict,
+    evidence: dict,
+    identity: dict,
+    policy_sha256: str,
+    generator_sha256: str,
+    sbom_sha256: str,
+    dockerfile_sha256: str,
+    base_image_sbom_sha256: str,
+    base_image_attestation_sha256: str,
+) -> dict:
+    if any(not DIGEST.fullmatch(value) for value in (
+        policy_sha256, generator_sha256, sbom_sha256, dockerfile_sha256,
+        base_image_sbom_sha256, base_image_attestation_sha256,
+    )):
         raise ValueError("invalid policy, generator, SBOM or Dockerfile digest")
     manifest = identity.get("manifest_digest")
     if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
@@ -284,7 +352,9 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
         raise ValueError("invalid product identifier")
 
     doc_hash = hashlib.sha256("|".join([
-        manifest, policy_sha256, sbom_sha256, dockerfile_sha256, evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
+        manifest, policy_sha256, sbom_sha256, dockerfile_sha256,
+        base_image_sbom_sha256, base_image_attestation_sha256,
+        evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
     ]).encode()).hexdigest()
     statements = []
     scopes = [(item, "fixed") for item in policy["fixed_cves"]] + [
@@ -319,7 +389,9 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
             "status_notes": (
                 "Disposition is bound to the exact runtime SBOM, OCI manifest, "
                 f"and application/dependency source digests. Policy sha256:{policy_sha256.split(':', 1)[1]}; SBOM {sbom_sha256}; "
-                f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}; Dockerfile {dockerfile_sha256}."
+                f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}; Dockerfile {dockerfile_sha256}; "
+                f"Chainguard base SBOM {base_image_sbom_sha256}; verified attestation {base_image_attestation_sha256}; "
+                f"CPython source commit {policy['python_source_commit']}."
             ),
         }
         if status == "not_affected":
@@ -338,7 +410,19 @@ def release_vex(policy: dict, evidence: dict, identity: dict, policy_sha256: str
     }
 
 
-def input_evidence_sha256(grype_raw: bytes, trivy_raw: bytes, runtime_raw: bytes, policy_raw: bytes, identity_raw: bytes, sbom_raw: bytes, dockerfile_raw: bytes, generator_raw: bytes) -> dict[str, str]:
+def input_evidence_sha256(
+    grype_raw: bytes,
+    trivy_raw: bytes,
+    runtime_raw: bytes,
+    policy_raw: bytes,
+    identity_raw: bytes,
+    sbom_raw: bytes,
+    dockerfile_raw: bytes,
+    generator_raw: bytes,
+    base_image_sbom_raw: bytes,
+    base_image_sbom_receipt_raw: bytes,
+    base_image_verified_attestation_raw: bytes,
+) -> dict[str, str]:
     return {
         "grype_report": "sha256:" + hashlib.sha256(grype_raw).hexdigest(),
         "trivy_report": "sha256:" + hashlib.sha256(trivy_raw).hexdigest(),
@@ -346,6 +430,9 @@ def input_evidence_sha256(grype_raw: bytes, trivy_raw: bytes, runtime_raw: bytes
         "release_policy": "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         "image_identity": "sha256:" + hashlib.sha256(identity_raw).hexdigest(),
         "sbom_report": "sha256:" + hashlib.sha256(sbom_raw).hexdigest(),
+        "base_image_sbom": "sha256:" + hashlib.sha256(base_image_sbom_raw).hexdigest(),
+        "base_image_sbom_receipt": "sha256:" + hashlib.sha256(base_image_sbom_receipt_raw).hexdigest(),
+        "base_image_verified_attestation": "sha256:" + hashlib.sha256(base_image_verified_attestation_raw).hexdigest(),
         "dockerfile": "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest(),
         "decision_generator": "sha256:" + hashlib.sha256(generator_raw).hexdigest(),
     }
@@ -359,6 +446,9 @@ def main() -> int:
     parser.add_argument("policy", type=Path)
     parser.add_argument("identity", type=Path)
     parser.add_argument("--sbom", type=Path, required=True)
+    parser.add_argument("--base-image-sbom", type=Path, required=True)
+    parser.add_argument("--base-image-sbom-receipt", type=Path, required=True)
+    parser.add_argument("--base-image-sbom-verified-attestation", type=Path, required=True)
     parser.add_argument("--dockerfile", type=Path, required=True)
     parser.add_argument("decisions", type=Path)
     parser.add_argument("vex", type=Path)
@@ -370,6 +460,9 @@ def main() -> int:
     policy_raw = args.policy.read_bytes()
     identity_raw = args.identity.read_bytes()
     sbom_raw = args.sbom.read_bytes()
+    base_image_sbom_raw = args.base_image_sbom.read_bytes()
+    base_image_sbom_receipt_raw = args.base_image_sbom_receipt.read_bytes()
+    base_image_verified_attestation_raw = args.base_image_sbom_verified_attestation.read_bytes()
     dockerfile_raw = args.dockerfile.read_bytes()
     generator_raw = Path(__file__).read_bytes()
     grype = strict_json_loads(grype_raw)
@@ -378,21 +471,33 @@ def main() -> int:
     policy = strict_json_loads(policy_raw)
     identity = strict_json_loads(identity_raw)
     sbom = strict_json_loads(sbom_raw)
+    base_image_sbom = strict_json_loads(base_image_sbom_raw)
+    base_image_sbom_receipt = strict_json_loads(base_image_sbom_receipt_raw)
 
-    decisions = evaluate(grype, trivy, evidence, policy, identity, sbom, dockerfile_raw)
+    decisions = evaluate(
+        grype, trivy, evidence, policy, identity, sbom, dockerfile_raw,
+        base_image_sbom, base_image_sbom_receipt, base_image_sbom_raw,
+        base_image_sbom_receipt_raw, base_image_verified_attestation_raw,
+    )
     decisions["input_evidence_sha256"] = input_evidence_sha256(
-        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, sbom_raw, dockerfile_raw, generator_raw
+        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, sbom_raw,
+        dockerfile_raw, generator_raw, base_image_sbom_raw,
+        base_image_sbom_receipt_raw, base_image_verified_attestation_raw,
     )
     args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     generator_sha256 = "sha256:" + hashlib.sha256(generator_raw).hexdigest()
     sbom_sha256 = "sha256:" + hashlib.sha256(sbom_raw).hexdigest()
     dockerfile_sha256 = "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest()
+    base_image_sbom_sha256 = "sha256:" + hashlib.sha256(base_image_sbom_raw).hexdigest()
+    base_image_attestation_sha256 = "sha256:" + hashlib.sha256(base_image_verified_attestation_raw).hexdigest()
     vex = release_vex(
         policy, evidence, identity,
         "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
         generator_sha256,
         sbom_sha256,
         dockerfile_sha256,
+        base_image_sbom_sha256,
+        base_image_attestation_sha256,
     )
     args.vex.write_text(json.dumps(vex, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for row in decisions["unresolved"]:
