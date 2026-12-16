@@ -65,6 +65,16 @@ jobs:
       - name: Install pinned OCI identity verifier dependency
         run: >-
           python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
+      - name: Authenticate to Docker Hub when credentials are configured
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
+          else
+            echo "::notice::Docker Hub credentials are not configured; candidate pulls will use anonymous access."
+          fi
       - name: Authenticate to Chainguard registry when credentials are configured
         if: matrix.name == 'chainguard-dev'
         env:
