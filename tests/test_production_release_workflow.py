@@ -19,6 +19,19 @@ def test_release_decisions_and_vex_are_required_before_validation():
     assert "test -s rag-release-decisions.json" in workflow
     assert "test -s rag-release.openvex.json" in workflow
     assert "test -s openvex-0.2.0.schema.json" in workflow
+    assert "name: Require complete release evidence before preservation" in workflow
+    for required_input in (
+        "rag-grype.json",
+        "rag-trivy.json",
+        "rag-image-identity.json",
+        "rag-build-metadata.json",
+        "rag-scan-comparison.json",
+        "rag.spdx.json",
+        "security/chainguard-python-runtime.json",
+        "rag-release-decisions.json",
+        "rag-release.openvex.json",
+    ):
+        assert required_input in workflow
     release_artifact = workflow.split("name: rag-release-security-${{ github.sha }}", 1)[1].split(
         "- name: Enforce combined fail-closed vulnerability gate", 1
     )[0]
