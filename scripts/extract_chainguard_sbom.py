@@ -77,12 +77,14 @@ def extract_verified_sbom(
 
     expected_repository = image_reference.split("@", 1)[0].split(":", 1)[0]
     matching_statements = []
+    payload_count = 0
+    matching_subject_count = 0
+    predicate_type_mismatch = False
     for record in _records(raw_value):
         statement = _decode_statement(record)
         if statement is None:
             continue
-        if statement.get("predicateType") != SPDX_PREDICATE_TYPE:
-            continue
+        payload_count += 1
         subjects = statement.get("subject")
         if not isinstance(subjects, list):
             continue
@@ -94,10 +96,19 @@ def extract_verified_sbom(
             if not isinstance(name, str) or not isinstance(digest, dict):
                 continue
             subject_repository = name.split("@", 1)[0].split(":", 1)[0]
-            if subject_repository == expected_repository and digest.get("sha256") == expected_digest:
-                matching_statements.append((name, statement))
+            if subject_repository != expected_repository or digest.get("sha256") != expected_digest:
+                continue
+            matching_subject_count += 1
+            if statement.get("predicateType") != SPDX_PREDICATE_TYPE:
+                predicate_type_mismatch = True
+                continue
+            matching_statements.append((name, statement))
 
-    if len(matching_statements) != 1:
+    if payload_count == 0:
+        raise ValueError("verified attestation payload missing")
+    if not matching_statements and predicate_type_mismatch and matching_subject_count:
+        raise ValueError("verified attestation predicate type mismatch")
+    if len(matching_statements) != 1 or matching_subject_count != 1:
         raise ValueError("verified SPDX attestation must contain exactly one matching subject digest")
 
     subject_name, statement = matching_statements[0]
