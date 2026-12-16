@@ -99,7 +99,7 @@ def base_image_verified_attestation(source_commit=None):
                 "externalRefs": [{
                     "referenceCategory": "PACKAGE-MANAGER",
                     "referenceType": "purl",
-                    "referenceLocator": f"pkg:github/python/cpython.git@{source_commit}",
+                    "referenceLocator": f"pkg:github/python/cpython@{source_commit}",
                 }],
             }],
             "relationships": [],
