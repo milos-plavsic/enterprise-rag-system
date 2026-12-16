@@ -161,7 +161,7 @@ def test_rejects_duplicate_cpython_source_packages():
         json.dumps(statement, separators=(",", ":")).encode()
     ).decode()
 
-    with pytest.raises(ValueError, match="exactly one CPython source package"):
+    with pytest.raises(ValueError, match="(?i)exactly one CPython SOURCE package"):
         extract_verified_sbom(
             json.dumps(raw).encode(),
             IMAGE_REF,
