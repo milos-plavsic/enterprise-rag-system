@@ -74,6 +74,19 @@ def test_extracts_cpython_source_commit_from_verified_exact_digest_sbom():
     assert receipt["certificate_oidc_issuer"] == CERTIFICATE_ISSUER
     assert receipt["source_commit"] == SOURCE_COMMIT
     assert receipt["sbom_sha256"].startswith("sha256:")
+    assert receipt["verified_attestation_sha256"] == (
+        "sha256:" + __import__("hashlib").sha256(raw).hexdigest()
+    )
+
+
+def test_accepts_cosign_json_array_of_verified_attestations():
+    record = json.loads(verified_payload())
+    raw = json.dumps([record]).encode()
+    sbom, receipt = extract_verified_sbom(
+        raw, IMAGE_REF, SOURCE_COMMIT, CERTIFICATE_IDENTITY, CERTIFICATE_ISSUER
+    )
+    assert sbom["packages"][0]["versionInfo"] == SOURCE_COMMIT
+    assert receipt["verified"] is True
 
 
 @pytest.mark.parametrize(
