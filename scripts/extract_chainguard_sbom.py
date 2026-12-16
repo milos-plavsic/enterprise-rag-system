@@ -63,11 +63,11 @@ def extract_verified_sbom(
     if not match:
         raise ValueError("pinned base image reference must end in an immutable sha256 digest")
     expected_digest = match.group(1)
-    if not SOURCE_COMMIT.fullmatch(source_commit):
+    if not isinstance(source_commit, str) or not SOURCE_COMMIT.fullmatch(source_commit):
         raise ValueError("expected CPython source commit must be a 40-character Git SHA")
-    if not certificate_identity.startswith("https://github.com/"):
-        raise ValueError("Chainguard certificate identity must be an HTTPS GitHub workflow identity")
-    if certificate_oidc_issuer != "https://token.actions.githubusercontent.com":
+    if certificate_identity != CHAINGUARD_CERTIFICATE_IDENTITY:
+        raise ValueError("unexpected Chainguard certificate identity")
+    if certificate_oidc_issuer != CHAINGUARD_CERTIFICATE_OIDC_ISSUER:
         raise ValueError("unexpected Chainguard OIDC issuer")
 
     try:
@@ -121,9 +121,12 @@ def extract_verified_sbom(
         raise ValueError("verified Chainguard SBOM CPython source commit does not match policy")
 
     expected_purl = CPYTHON_PURL_PREFIX + source_commit
+    external_refs = source_package.get("externalRefs")
+    if not isinstance(external_refs, list):
+        raise ValueError("verified Chainguard SBOM CPython source PURL is missing")
     purls = [
         ref.get("referenceLocator")
-        for ref in source_package.get("externalRefs", [])
+        for ref in external_refs
         if isinstance(ref, dict) and ref.get("referenceType") == "purl"
     ]
     if purls.count(expected_purl) != 1:
