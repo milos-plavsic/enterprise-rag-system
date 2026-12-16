@@ -11,6 +11,8 @@ from scripts.evaluate_release_findings import (
     release_vex,
 )
 from scripts.extract_chainguard_sbom import (
+    CHAINGUARD_CERTIFICATE_IDENTITY,
+    CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
     SPDX_PREDICATE_TYPE,
     extract_verified_sbom,
 )
@@ -20,11 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = "sha256:" + "a" * 64
 MANIFEST = "sha256:" + "b" * 64
 SCANNER_MANIFEST = "sha256:" + "c" * 64
-CHAINGUARD_CERTIFICATE_IDENTITY = (
-    "https://github.com/chainguard-images/images/.github/workflows/"
-    "release.yaml@refs/heads/main"
-)
-CHAINGUARD_CERTIFICATE_ISSUER = "https://token.actions.githubusercontent.com"
 SOURCE_DIGEST = "sha256:" + hashlib.sha256(b"application-source").hexdigest()
 PYTHON_VERSION = "3.15.3_git20261211-r0"
 
@@ -123,7 +120,7 @@ def base_image_inputs(source_commit=None):
         p["base_images"]["runtime"],
         source_commit,
         CHAINGUARD_CERTIFICATE_IDENTITY,
-        CHAINGUARD_CERTIFICATE_ISSUER,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
     )
     sbom_raw = (json.dumps(base_sbom, indent=2, sort_keys=True) + "\n").encode()
     receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\n").encode()
