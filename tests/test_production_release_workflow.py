@@ -41,4 +41,4 @@ def test_exact_release_inputs_are_checksummed_and_attested():
         "rag-release-decisions.json rag-release.openvex.json",
     ):
         assert required in workflow
-    assert "Verify provenance for $subject" in workflow
+    assert "Verifying signed provenance for $subject" in workflow
