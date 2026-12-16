@@ -12,6 +12,12 @@ def test_production_build_and_release_evaluator_use_the_same_dockerfile():
     assert '--dockerfile "$DOCKERFILE_PATH"' in workflow
     assert 'sha256sum "$DOCKERFILE_PATH" > rag-dockerfile.sha256' in workflow
     assert "sha256sum --check rag-dockerfile.sha256" in workflow
+    assert "sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6" in workflow
+    assert "cosign verify-attestation" in workflow
+    assert "--certificate-oidc-issuer=\"$CERTIFICATE_OIDC_ISSUER\"" in workflow
+    assert "--certificate-identity=\"$CERTIFICATE_IDENTITY\"" in workflow
+    assert "--type https://spdx.dev/Document" in workflow
+    assert "--base-image-sbom chainguard-runtime.spdx.json" in workflow
 
 
 def test_release_decisions_and_vex_are_required_before_validation():
@@ -28,6 +34,9 @@ def test_release_decisions_and_vex_are_required_before_validation():
         "rag-scan-comparison.json",
         "rag.spdx.json",
         "security/chainguard-python-runtime.json",
+        "chainguard-runtime.spdx.json",
+        "chainguard-runtime-sbom-verification.json",
+        "chainguard-runtime-sbom-verified.json",
         "rag-release-decisions.json",
         "rag-release.openvex.json",
     ):
@@ -43,6 +52,9 @@ def test_release_decisions_and_vex_are_required_before_validation():
         "Dockerfile",
         "rag-dockerfile.sha256",
         "openvex-0.2.0.schema.json",
+        "chainguard-runtime.spdx.json",
+        "chainguard-runtime-sbom-verification.json",
+        "chainguard-runtime-sbom-verified.json",
     ):
         assert required in release_artifact
 
@@ -51,6 +63,8 @@ def test_exact_release_inputs_are_checksummed_and_attested():
     workflow = WORKFLOW.read_text(encoding="utf-8")
     for required in (
         "Dockerfile rag-dockerfile.sha256 openvex-0.2.0.schema.json",
+        "chainguard-runtime.spdx.json chainguard-runtime-sbom-verification.json",
+        "chainguard-runtime-sbom-verified.json",
         "rag-release-decisions.json rag-release.openvex.json",
     ):
         assert required in workflow
