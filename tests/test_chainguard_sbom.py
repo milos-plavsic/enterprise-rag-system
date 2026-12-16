@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 
 import pytest
@@ -75,7 +76,7 @@ def test_extracts_cpython_source_commit_from_verified_exact_digest_sbom():
     assert receipt["source_commit"] == SOURCE_COMMIT
     assert receipt["sbom_sha256"].startswith("sha256:")
     assert receipt["verified_attestation_sha256"] == (
-        "sha256:" + __import__("hashlib").sha256(raw).hexdigest()
+        "sha256:" + hashlib.sha256(raw).hexdigest()
     )
 
 
