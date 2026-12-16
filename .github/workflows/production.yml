@@ -150,13 +150,42 @@ jobs:
             --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
             --mount "type=bind,src=$PWD/rag-release.openvex.json,dst=/vex.json,readonly" \
             "$validator" validate --format-assertion /schema.json /vex.json
+      - name: Require complete release evidence before preservation
+        if: always()
+        run: |
+          set -euo pipefail
+          required=(
+            rag-grype.json
+            rag-trivy.json
+            rag-image-identity.json
+            rag-build-metadata.json
+            rag-scan-comparison.json
+            rag-openssl-evidence.json
+            rag.spdx.json
+            security/chainguard-python-runtime.json
+            rag-release-decisions.json
+            rag-release.openvex.json
+            Dockerfile
+            rag-dockerfile.sha256
+            openvex-0.2.0.schema.json
+          )
+          for path in "${required[@]}"; do
+            test -s "$path" || { echo "::error::Missing required release evidence: $path"; exit 1; }
+          done
       - name: Preserve release disposition evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rag-release-security-${{ github.sha }}
           path: |
+            rag-grype.json
+            rag-trivy.json
+            rag-image-identity.json
+            rag-build-metadata.json
+            rag-scan-comparison.json
             rag-openssl-evidence.json
+            rag.spdx.json
+            security/chainguard-python-runtime.json
             rag-release-decisions.json
             rag-release.openvex.json
             Dockerfile
