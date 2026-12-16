@@ -15,8 +15,8 @@ else:
     from strict_json import loads as strict_json_loads
 
 SPDX_PREDICATE_TYPE = "https://spdx.dev/Document"
-IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\\Z")
-SOURCE_COMMIT = re.compile(r"[0-9a-f]{40}\\Z")
+IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\Z")
+SOURCE_COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 CPYTHON_PURL_PREFIX = "pkg:github/python/cpython.git@"
 
 
@@ -124,7 +124,7 @@ def extract_verified_sbom(
     if purls.count(expected_purl) != 1:
         raise ValueError("verified Chainguard SBOM CPython source PURL does not match policy")
 
-    sbom_raw = (json.dumps(predicate, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    sbom_raw = (json.dumps(predicate, indent=2, sort_keys=True) + "\n").encode("utf-8")
     receipt = {
         "schema": 1,
         "verified": True,
@@ -162,8 +162,8 @@ def main() -> int:
         )
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
-    args.sbom_output.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
-    args.receipt_output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\\n", encoding="utf-8")
+    args.sbom_output.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    args.receipt_output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return 0
 
 
