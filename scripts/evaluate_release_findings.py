@@ -68,8 +68,8 @@ def validate_chainguard_base_image_sbom(
         CHAINGUARD_CERTIFICATE_IDENTITY,
         CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
     )
-    expected_sbom_raw = (json.dumps(expected_sbom, indent=2, sort_keys=True) + "\\n").encode("utf-8")
-    expected_receipt_raw = (json.dumps(expected_receipt, indent=2, sort_keys=True) + "\\n").encode("utf-8")
+    expected_sbom_raw = (json.dumps(expected_sbom, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    expected_receipt_raw = (json.dumps(expected_receipt, indent=2, sort_keys=True) + "\n").encode("utf-8")
     if base_sbom != expected_sbom or base_sbom_raw != expected_sbom_raw:
         raise ValueError("base-image SBOM does not match the verified Chainguard SPDX attestation")
     if receipt != expected_receipt or receipt_raw != expected_receipt_raw:
