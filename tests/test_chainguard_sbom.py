@@ -48,7 +48,7 @@ def verified_payload(
                 "externalRefs": [{
                     "referenceCategory": "PACKAGE-MANAGER",
                     "referenceType": "purl",
-                    "referenceLocator": f"pkg:github/python/cpython.git@{purl_commit}",
+                    "referenceLocator": f"pkg:github/python/cpython@{purl_commit}",
                 }],
             }],
             "relationships": [],
