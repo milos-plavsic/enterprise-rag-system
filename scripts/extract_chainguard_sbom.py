@@ -15,6 +15,11 @@ else:
     from strict_json import loads as strict_json_loads
 
 SPDX_PREDICATE_TYPE = "https://spdx.dev/Document"
+CHAINGUARD_CERTIFICATE_IDENTITY = (
+    "https://github.com/chainguard-images/images/.github/workflows/"
+    "release.yaml@refs/heads/main"
+)
+CHAINGUARD_CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\Z")
 SOURCE_COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 CPYTHON_PURL_PREFIX = "pkg:github/python/cpython.git@"
