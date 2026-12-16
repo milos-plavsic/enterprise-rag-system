@@ -389,6 +389,8 @@ def test_release_vex_binds_runtime_components_and_justifications():
     dockerfile_digest = "sha256:" + hashlib.sha256(dockerfile_raw()).hexdigest()
     assert dockerfile_digest in statements["CVE-2026-19552"]["status_notes"]
     assert evidence()["dependency_tree_sha256"] in statements["CVE-2026-19552"]["status_notes"]
+    assert base_sbom_digest in statements["CVE-2026-19552"]["status_notes"]
+    assert verified_attestation_digest in statements["CVE-2026-19552"]["status_notes"]
 
 
 def test_evidence_hashes_cover_all_inputs_including_sbom():
@@ -398,6 +400,9 @@ def test_evidence_hashes_cover_all_inputs_including_sbom():
         "release_policy", "image_identity", "sbom_report", "base_image_sbom", "base_image_sbom_receipt", "base_image_verified_attestation", "dockerfile", "decision_generator",
     }
     assert hashes["sbom_report"] == "sha256:" + hashlib.sha256(b"s").hexdigest()
+    assert hashes["base_image_sbom"] == "sha256:" + hashlib.sha256(b"b").hexdigest()
+    assert hashes["base_image_sbom_receipt"] == "sha256:" + hashlib.sha256(b"v").hexdigest()
+    assert hashes["base_image_verified_attestation"] == "sha256:" + hashlib.sha256(b"a").hexdigest()
 
 
 def test_dockerfile_requires_exact_pinned_build_and_runtime_digests():
