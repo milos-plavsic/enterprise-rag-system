@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -5,9 +6,13 @@ from pathlib import Path
 import pytest
 
 from scripts.evaluate_release_findings import (
-    evaluate,
+    evaluate as evaluate_impl,
     input_evidence_sha256,
     release_vex,
+)
+from scripts.extract_chainguard_sbom import (
+    SPDX_PREDICATE_TYPE,
+    extract_verified_sbom,
 )
 
 
@@ -15,6 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = "sha256:" + "a" * 64
 MANIFEST = "sha256:" + "b" * 64
 SCANNER_MANIFEST = "sha256:" + "c" * 64
+CHAINGUARD_CERTIFICATE_IDENTITY = (
+    "https://github.com/chainguard-images/images/.github/workflows/"
+    "release.yaml@refs/heads/main"
+)
+CHAINGUARD_CERTIFICATE_ISSUER = "https://token.actions.githubusercontent.com"
 SOURCE_DIGEST = "sha256:" + hashlib.sha256(b"application-source").hexdigest()
 PYTHON_VERSION = "3.15.3_git20261211-r0"
 
@@ -65,13 +75,91 @@ def sbom():
         "spdxVersion": "SPDX-2.3",
         "packages": [
             {"name": "python-3.15-runtime", "versionInfo": PYTHON_VERSION},
-            {"name": "cpython", "versionInfo": "3f91effd72e814adca4b4694cd35b8d670cec97d"},
             {"name": "openssl-4.0-libcrypto", "versionInfo": "4.0.4-r4"},
             {"name": "openssl-4.0-libssl", "versionInfo": "4.0.4-r4"},
             {"name": "sqlite-libs", "versionInfo": "3.55.0-r0"},
             {"name": "ca-certificates-bundle", "versionInfo": "20261118-r0"},
         ],
     }
+
+
+def base_image_verified_attestation(source_commit=None):
+    p = policy()
+    source_commit = source_commit or p["python_source_commit"]
+    statement = {
+        "_type": "https://in-toto.io/Statement/v1",
+        "predicateType": SPDX_PREDICATE_TYPE,
+        "subject": [{
+            "name": "cgr.dev/chainguard/python",
+            "digest": {"sha256": p["base_images"]["runtime"].split("@sha256:", 1)[1]},
+        }],
+        "predicate": {
+            "spdxVersion": "SPDX-2.3",
+            "packages": [{
+                "name": "cpython",
+                "versionInfo": source_commit,
+                "primaryPackagePurpose": "SOURCE",
+                "externalRefs": [{
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": f"pkg:github/python/cpython.git@{source_commit}",
+                }],
+            }],
+            "relationships": [],
+        },
+    }
+    payload = base64.b64encode(
+        json.dumps(statement, separators=(",", ":")).encode()
+    ).decode()
+    return json.dumps({"payload": payload}).encode()
+
+
+def base_image_inputs(source_commit=None):
+    p = policy()
+    verified_raw = base_image_verified_attestation(source_commit)
+    source_commit = source_commit or p["python_source_commit"]
+    base_sbom, receipt = extract_verified_sbom(
+        verified_raw,
+        p["base_images"]["runtime"],
+        source_commit,
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_ISSUER,
+    )
+    sbom_raw = (json.dumps(base_sbom, indent=2, sort_keys=True) + "\\n").encode()
+    receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\\n").encode()
+    return base_sbom, receipt, sbom_raw, receipt_raw, verified_raw
+
+
+def evaluate_release(
+    grype_data,
+    trivy_data,
+    evidence_data=None,
+    policy_data=None,
+    identity_data=None,
+    sbom_data=None,
+    dockerfile_data=None,
+    base_source_commit=None,
+    base_receipt_override=None,
+):
+    p = policy_data or policy()
+    base_sbom, receipt, base_sbom_raw, receipt_raw, verified_raw = base_image_inputs(base_source_commit)
+    if base_receipt_override is not None:
+        receipt = base_receipt_override
+        receipt_raw = (json.dumps(receipt, indent=2, sort_keys=True) + "\\n").encode()
+    return evaluate_impl(
+        grype_data,
+        trivy_data,
+        evidence_data or evidence(),
+        p,
+        identity_data or identity(),
+        sbom_data or sbom(),
+        dockerfile_data or dockerfile_raw(),
+        base_sbom,
+        receipt,
+        base_sbom_raw,
+        receipt_raw,
+        verified_raw,
+    )
 
 
 def dockerfile_raw():
@@ -131,7 +219,7 @@ def trivy(*matches):
 
 
 def test_exact_fixed_and_not_affected_cves_are_accounted():
-    result = evaluate(
+    result = evaluate_release(
         grype(
             gmatch("CVE-2026-115559", "python-3.15", PYTHON_VERSION),
             gmatch("CVE-2026-16052", "python-3.15", PYTHON_VERSION, "Low"),
@@ -153,7 +241,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
 
 
 def test_unreviewed_python_cve_remains_unresolved():
-    result = evaluate(
+    result = evaluate_release(
         grype(gmatch("CVE-2026-999999", "python-3.15", PYTHON_VERSION)),
         trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw(),
     )
@@ -170,7 +258,7 @@ def test_unreviewed_python_cve_remains_unresolved():
     ],
 )
 def test_python_fix_requires_exact_package_version_and_type(match):
-    result = evaluate(grype(match), trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw())
+    result = evaluate_release(grype(match), trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw())
     assert result["unresolved"][0]["id"] == "CVE-2026-115559"
 
 
@@ -179,7 +267,7 @@ def test_not_affected_ssl_api_requires_source_path_evidence():
     broken["stdlib_security_paths"]["ssl_get_server_certificate_absent"] = False
     broken["invariants"]["ssl_get_server_certificate_not_in_execute_path"] = False
     with pytest.raises(ValueError, match="runtime hardening invariants"):
-        evaluate(
+        evaluate_release(
             grype(gmatch("CVE-2026-19552", "python-3.15", PYTHON_VERSION)),
             trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
         )
@@ -189,7 +277,7 @@ def test_sqlite_not_affected_requires_cli_absent():
     broken = evidence()
     broken["invariants"]["sqlite_cli_absent"] = False
     with pytest.raises(ValueError, match="runtime hardening invariants"):
-        evaluate(
+        evaluate_release(
             grype(gmatch("CVE-2026-119586", "sqlite-libs", "3.55.0-r0")),
             trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
         )
@@ -209,21 +297,32 @@ def test_sbom_must_bind_exact_runtime_package_versions(package):
     broken["packages"] = [p for p in broken["packages"] if p["name"] != name]
     broken["packages"].append(package)
     with pytest.raises(ValueError, match="exact package"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
+        evaluate_release(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
 
 
 def test_sbom_must_exclude_build_and_shell_packages():
     broken = sbom()
     broken["packages"].append({"name": "busybox", "versionInfo": "1.38.0-r9"})
     with pytest.raises(ValueError, match="build or shell packages"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
+        evaluate_release(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
 
 
-def test_sbom_must_bind_python_to_reviewed_source_commit():
-    broken = sbom()
-    next(p for p in broken["packages"] if p["name"] == "cpython")["versionInfo"] = "0" * 40
+def test_final_runtime_sbom_does_not_need_a_source_only_cpython_package():
+    assert not any(p["name"] == "cpython" for p in sbom()["packages"])
+    result = evaluate_release(grype(), trivy())
+    assert result["unresolved"] == []
+
+
+def test_signed_base_image_sbom_must_bind_the_reviewed_cpython_source_commit():
     with pytest.raises(ValueError, match="source commit"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
+        evaluate_release(grype(), trivy(), base_source_commit="0" * 40)
+
+
+def test_base_image_sbom_receipt_must_bind_the_verified_attestation():
+    _, receipt, _, _, _ = base_image_inputs()
+    receipt["subject_digest"] = "sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="receipt"):
+        evaluate_release(grype(), trivy(), base_receipt_override=receipt)
 
 
 @pytest.mark.parametrize("invariant", list(evidence()["invariants"]))
@@ -231,24 +330,24 @@ def test_runtime_invariants_fail_closed(invariant):
     broken = evidence()
     broken["invariants"][invariant] = False
     with pytest.raises(ValueError, match="runtime hardening invariants"):
-        evaluate(grype(), trivy(), broken, policy(), identity(), sbom(), dockerfile_raw())
+        evaluate_release(grype(), trivy(), broken, policy(), identity(), sbom(), dockerfile_raw())
 
 
 def test_scanner_identity_mismatch_fails_closed():
     bad_grype = grype()
     bad_grype["source"]["target"]["imageID"] = "sha256:" + "d" * 64
     with pytest.raises(ValueError, match="Grype identity mismatch"):
-        evaluate(bad_grype, trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw())
+        evaluate_release(bad_grype, trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw())
 
     bad_trivy = trivy()
     bad_trivy["Metadata"]["ImageID"] = "sha256:" + "e" * 64
     with pytest.raises(ValueError, match="Trivy identity mismatch"):
-        evaluate(grype(), bad_trivy, evidence(), policy(), identity(), sbom(), dockerfile_raw())
+        evaluate_release(grype(), bad_trivy, evidence(), policy(), identity(), sbom(), dockerfile_raw())
 
 
 def test_invalid_scanner_severity_fails_closed():
     with pytest.raises(ValueError, match="unrecognized scanner severity"):
-        evaluate(
+        evaluate_release(
             grype(gmatch("CVE-2026-999999", "python-3.15", PYTHON_VERSION, "BLOCKER")),
             trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw(),
         )
@@ -265,6 +364,8 @@ def test_release_vex_binds_runtime_components_and_justifications():
         "sha256:" + hashlib.sha256(b"generator").hexdigest(),
         sbom_digest,
         "sha256:" + hashlib.sha256(dockerfile_raw()).hexdigest(),
+        base_image_inputs()[2] and "sha256:" + hashlib.sha256(base_image_inputs()[2]).hexdigest(),
+        "sha256:" + hashlib.sha256(base_image_inputs()[4]).hexdigest(),
     )
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
     assert set(statements) == {
@@ -290,10 +391,10 @@ def test_release_vex_binds_runtime_components_and_justifications():
 
 
 def test_evidence_hashes_cover_all_inputs_including_sbom():
-    hashes = input_evidence_sha256(b"g", b"t", b"r", b"p", b"i", b"s", b"d", b"c")
+    hashes = input_evidence_sha256(b"g", b"t", b"r", b"p", b"i", b"s", b"d", b"c", b"b", b"v", b"a")
     assert set(hashes) == {
         "grype_report", "trivy_report", "runtime_evidence",
-        "release_policy", "image_identity", "sbom_report", "dockerfile", "decision_generator",
+        "release_policy", "image_identity", "sbom_report", "base_image_sbom", "base_image_sbom_receipt", "base_image_verified_attestation", "dockerfile", "decision_generator",
     }
     assert hashes["sbom_report"] == "sha256:" + hashlib.sha256(b"s").hexdigest()
 
@@ -301,7 +402,7 @@ def test_evidence_hashes_cover_all_inputs_including_sbom():
 def test_dockerfile_requires_exact_pinned_build_and_runtime_digests():
     wrong = dockerfile_raw().replace(b"sha256:dd08", b"sha256:ee08")
     with pytest.raises(ValueError, match="Dockerfile FROM stages"):
-        evaluate(grype(), trivy(), evidence(), policy(), identity(), sbom(), wrong)
+        evaluate_release(grype(), trivy(), evidence(), policy(), identity(), sbom(), wrong)
 
 
 def test_policy_review_sources_are_https():
