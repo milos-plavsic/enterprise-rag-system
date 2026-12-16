@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Build dependencies in the development image; ship only the minimal runtime image.
 FROM cgr.dev/chainguard/python:latest-dev@sha256:debc96cee31cdff9b5b26fb8cc95c5bf7ebcd3ed13ec8f4f04d010ade64ef4e6 AS build
 USER root
