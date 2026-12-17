@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "base_images": {
+    "build": "cgr.dev/chainguard/python:latest-dev@sha256:debc96cee31cdff9b5b26fb8cc95c5bf7ebcd3ed13ec8f4f04d010ade64ef4e6",
+    "runtime": "cgr.dev/chainguard/python:latest@sha256:dd08a27c51a87d7a29f8c77c7795828a97f642bcd230359419e8e7e46ca1a2fd"
+  },
+  "runtime_packages": {
+    "python-3.15-runtime": "3.15.3_git20261211-r0",
+    "openssl-4.0-libcrypto": "4.0.4-r4",
+    "openssl-4.0-libssl": "4.0.4-r4",
+    "sqlite-libs": "3.55.0-r0",
+    "ca-certificates-bundle": "20261118-r0"
+  },
+  "python_source_commit": "3f91effd72e814adca4b4694cd35b8d670cec97d",
+  "fixed_cves": [
+    {
+      "id": "CVE-2026-115559",
+      "package": "python-3.15",
+      "version": "3.15.3_git20261211-r0",
+      "type": "apk",
+      "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ]
+    },
+    {
+      "id": "CVE-2026-16052",
+      "package": "python-3.15",
+      "version": "3.15.3_git20261211-r0",
+      "type": "apk",
+      "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ]
+    }
+  ],
+  "not_affected_cves": [
+    {
+      "id": "CVE-2026-19552",
+      "package": "python-3.15",
+      "version": "3.15.3_git20261211-r0",
+      "type": "apk",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "evidence": "The application and installed dependency Python sources contain no call to ssl.get_server_certificate; the runtime evidence hashes both source inventories and verifies this condition.",
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ]
+    },
+    {
+      "id": "CVE-2026-119586",
+      "package": "sqlite-libs",
+      "version": "3.55.0-r0",
+      "type": "apk",
+      "justification": "vulnerable_code_not_present",
+      "evidence": "The vulnerability is in the SQLite shell .recover command; the runtime image has sqlite-libs but no sqlite3 executable."
+    }
+  ],
+  "reviewed_against": [
+    "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
+    "https://images.chainguard.dev/directory/image/python/sbom",
+    "https://www.cve.org/CVERecord?id=CVE-2026-19552",
+    "https://www.cve.org/CVERecord?id=CVE-2026-119586",
+    "https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/"
+  ],
+  "issued_at": "2026-12-08T00:00:00Z",
+  "author": "https://github.com/milos-plavsic",
+  "role": "Document Creator"
+}

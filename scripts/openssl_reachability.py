@@ -1,0 +1,216 @@
+"""Verify the minimal Chainguard runtime's actual TLS, SQLite and execution surface."""
+from __future__ import annotations
+
+import ast
+import hashlib
+import importlib.metadata
+import json
+import os
+import shutil
+import ssl
+import sqlite3
+import sys
+from pathlib import Path
+
+if __package__:
+    from .strict_json import loads as strict_json_loads
+else:
+    from strict_json import loads as strict_json_loads
+
+APP = Path("/app")
+SITE_PACKAGES = Path("/opt/venv/lib/python3.15/site-packages")
+
+
+def source_inventory(root: Path | None = None) -> tuple[str, str]:
+    source_root = root or APP
+    files = sorted(source_root.rglob("*.py"))
+    if not files:
+        raise RuntimeError(f"Python source tree is empty: {source_root}")
+    digest = hashlib.sha256()
+    chunks = []
+    for path in files:
+        relative = path.relative_to(source_root).as_posix()
+        raw = path.read_bytes()
+        digest.update(relative.encode("utf-8") + b"\0" + raw + b"\0")
+        chunks.append(raw.decode("utf-8", errors="replace"))
+    return "sha256:" + digest.hexdigest(), "\n".join(chunks)
+
+def command_absent(name: str, paths: tuple[str, ...]) -> bool:
+    return shutil.which(name) is None and not any(Path(path).exists() for path in paths)
+
+
+def distribution_absent(name: str) -> bool:
+    try:
+        importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return True
+    return False
+
+
+def ssl_get_server_certificate_absent(source_text: str) -> bool:
+    try:
+        tree = ast.parse(source_text)
+    except SyntaxError:
+        # Fail closed if an unparseable source file mentions the API.
+        return "get_server_certificate" not in source_text
+
+    imported_aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "ssl":
+            imported_aliases.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "get_server_certificate"
+            )
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Attribute) and function.attr == "get_server_certificate":
+            return False
+        if isinstance(function, ast.Name) and (
+            function.id == "get_server_certificate" or function.id in imported_aliases
+        ):
+            return False
+        if (
+            isinstance(function, ast.Name)
+            and function.id == "getattr"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and node.args[1].value == "get_server_certificate"
+        ):
+            return False
+    return True
+
+
+def source_tree_avoids_ssl_get_server_certificate(root: Path) -> bool:
+    files = sorted(root.rglob("*.py"))
+    if not files:
+        raise RuntimeError(f"Python source tree is empty: {root}")
+    return all(
+        ssl_get_server_certificate_absent(path.read_text(encoding="utf-8", errors="replace"))
+        for path in files
+    )
+
+def image_config(path: Path) -> dict:
+    document = strict_json_loads(path.read_bytes())
+    if not isinstance(document, list) or len(document) != 1:
+        raise RuntimeError("expected one inspected runtime image")
+    config = document[0].get("Config")
+    if not isinstance(config, dict):
+        raise RuntimeError("Docker image config missing")
+    return config
+
+
+def main() -> int:
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: openssl_reachability.py IMAGE_INSPECT.json OUTPUT.json|-")
+
+    config = image_config(Path(sys.argv[1]))
+    if config.get("User") not in {"65532:65532", "65532"}:
+        raise RuntimeError("runtime image is not configured for the Chainguard nonroot UID")
+    if config.get("Entrypoint") not in (None, []):
+        raise RuntimeError("runtime image must not introduce a shell entrypoint")
+
+    if sys.version_info[:3] != (3, 15, 3):
+        raise RuntimeError(f"unexpected Python runtime: {sys.version}")
+    if not ssl.OPENSSL_VERSION.startswith("OpenSSL 4.0.4 "):
+        raise RuntimeError(f"unexpected OpenSSL runtime: {ssl.OPENSSL_VERSION}")
+    if sqlite3.sqlite_version_info != (3, 55, 0):
+        raise RuntimeError(f"unexpected SQLite runtime: {sqlite3.sqlite_version}")
+
+    # Force the interpreter's TLS, digest and SQLite modules to load their actual
+    # shared-library dependencies before inspecting the process mappings.
+    ssl.create_default_context()
+    hashlib.sha256(b"runtime-library-probe").digest()
+    with sqlite3.connect(":memory:") as connection:
+        if connection.execute("select 1").fetchone() != (1,):
+            raise RuntimeError("SQLite runtime probe failed")
+
+    maps_path = Path("/proc/self/maps")
+    if not maps_path.is_file():
+        raise RuntimeError("process mappings unavailable")
+    mappings = maps_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    mapped = sorted({line.split()[-1] for line in mappings if "/" in line})
+    crypto_paths = [path for path in mapped if "libcrypto.so.4" in path]
+    ssl_paths = [path for path in mapped if "libssl.so.4" in path]
+    sqlite_paths = [path for path in mapped if "libsqlite3.so" in path]
+    if not crypto_paths or not ssl_paths or not sqlite_paths:
+        raise RuntimeError("expected OpenSSL 4 and SQLite shared libraries are not mapped")
+
+    verify_paths = ssl.get_default_verify_paths()
+    ca_file = verify_paths.cafile
+    ca_dir = verify_paths.capath
+    ca_trust_available = bool(
+        (ca_file and Path(ca_file).is_file())
+        or (ca_dir and Path(ca_dir).is_dir() and any(Path(ca_dir).iterdir()))
+    )
+    if not ca_trust_available:
+        raise RuntimeError("runtime CA trust bundle is unavailable")
+
+    no_shell = all(command_absent(name, paths) for name, paths in {
+        "sh": ("/bin/sh", "/usr/bin/sh"),
+        "ash": ("/bin/ash", "/usr/bin/ash"),
+        "bash": ("/bin/bash", "/usr/bin/bash"),
+    }.items())
+    no_package_manager = command_absent("apk", ("/sbin/apk", "/usr/bin/apk", "/bin/apk"))
+    no_busybox = command_absent("busybox", ("/bin/busybox", "/usr/bin/busybox"))
+    no_sqlite_cli = command_absent("sqlite3", ("/usr/bin/sqlite3", "/bin/sqlite3"))
+    no_pip = distribution_absent("pip") and command_absent("pip", ("/opt/venv/bin/pip", "/usr/bin/pip"))
+    no_setuptools = distribution_absent("setuptools")
+    if not all((no_shell, no_package_manager, no_busybox, no_sqlite_cli, no_pip, no_setuptools)):
+        raise RuntimeError("minimal runtime contains a build or shell utility")
+
+    source_digest, _ = source_inventory(APP)
+    dependency_digest, _ = source_inventory(SITE_PACKAGES)
+    ssl_server_cert_absent = (
+        source_tree_avoids_ssl_get_server_certificate(APP)
+        and source_tree_avoids_ssl_get_server_certificate(SITE_PACKAGES)
+    )
+    if not ssl_server_cert_absent:
+        raise RuntimeError("application source uses the vulnerable ssl.get_server_certificate API")
+
+    evidence = {
+        "schema": 1,
+        "source_tree_sha256": source_digest,
+        "dependency_tree_sha256": dependency_digest,
+        "runtime_python": ".".join(map(str, sys.version_info[:3])),
+        "runtime_openssl": ssl.OPENSSL_VERSION,
+        "runtime_sqlite": sqlite3.sqlite_version,
+        "runtime_uid": os.getuid(),
+        "runtime_gid": os.getgid(),
+        "runtime_ca_file": ca_file,
+        "runtime_ca_dir": ca_dir,
+        "runtime_libraries": {
+            "libcrypto": crypto_paths,
+            "libssl": ssl_paths,
+            "sqlite": sqlite_paths,
+        },
+        "stdlib_security_paths": {
+            "ssl_get_server_certificate_absent": ssl_server_cert_absent,
+        },
+        "invariants": {
+            "sqlite_cli_absent": no_sqlite_cli,
+            "sqlite_runtime_patched": sqlite3.sqlite_version_info == (3, 55, 0),
+            "openssl_runtime_verified": ssl.OPENSSL_VERSION.startswith("OpenSSL 4.0.4 "),
+            "system_openssl_mapped": bool(crypto_paths and ssl_paths),
+            "ca_trust_available": ca_trust_available,
+            "no_shell": no_shell,
+            "no_package_manager": no_package_manager,
+            "no_busybox": no_busybox,
+            "no_pip": no_pip,
+            "no_setuptools": no_setuptools,
+            "runtime_user_nonroot": os.getuid() == 65532 and os.getgid() == 65532,
+            "ssl_get_server_certificate_not_in_execute_path": ssl_server_cert_absent,
+        },
+    }
+    output = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
+    if sys.argv[2] == "-":
+        print(output, end="")
+    else:
+        Path(sys.argv[2]).write_text(output, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

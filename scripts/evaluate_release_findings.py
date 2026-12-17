@@ -1,0 +1,509 @@
+"""Account for every recognized scanner finding against the pinned minimal runtime.
+
+Only exact, source-reviewed CPython fixes and narrowly scoped not-affected
+dispositions are accepted. All other findings fail closed.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+
+if __package__:
+    from .strict_json import loads as strict_json_loads
+    from .extract_chainguard_sbom import (
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
+        extract_verified_sbom,
+    )
+else:
+    from strict_json import loads as strict_json_loads
+    from extract_chainguard_sbom import (
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
+        extract_verified_sbom,
+    )
+
+SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+PACKAGE_TYPES = {"apk", "wolfi"}
+PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
+
+
+def severity(value: object) -> str:
+    if not isinstance(value, str) or value.lower() not in SEVERITIES:
+        raise ValueError("unrecognized scanner severity")
+    return value.lower()
+
+
+def _sbom_packages(sbom: dict) -> set[tuple[str, str]]:
+    packages = sbom.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("SPDX SBOM packages missing")
+    result = set()
+    for package in packages:
+        if not isinstance(package, dict):
+            raise ValueError("invalid SPDX package entry")
+        name, version = package.get("name"), package.get("versionInfo")
+        if isinstance(name, str) and isinstance(version, str):
+            result.add((name, version))
+    return result
+
+
+def validate_chainguard_base_image_sbom(
+    policy: dict,
+    base_sbom: dict,
+    receipt: dict,
+    base_sbom_raw: bytes,
+    receipt_raw: bytes,
+    verified_attestation_raw: bytes,
+) -> dict[str, str]:
+    source_commit = policy.get("python_source_commit")
+    expected_sbom, expected_receipt = extract_verified_sbom(
+        verified_attestation_raw,
+        policy["base_images"]["runtime"],
+        source_commit,
+        CHAINGUARD_CERTIFICATE_IDENTITY,
+        CHAINGUARD_CERTIFICATE_OIDC_ISSUER,
+    )
+    expected_sbom_raw = (json.dumps(expected_sbom, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    expected_receipt_raw = (json.dumps(expected_receipt, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    if base_sbom != expected_sbom or base_sbom_raw != expected_sbom_raw:
+        raise ValueError("base-image SBOM does not match the verified Chainguard SPDX attestation")
+    if receipt != expected_receipt or receipt_raw != expected_receipt_raw:
+        raise ValueError("base-image SBOM verification receipt does not match the verified attestation")
+    return {
+        "base_image_sbom": "sha256:" + hashlib.sha256(base_sbom_raw).hexdigest(),
+        "base_image_sbom_receipt": "sha256:" + hashlib.sha256(receipt_raw).hexdigest(),
+        "base_image_verified_attestation": "sha256:" + hashlib.sha256(verified_attestation_raw).hexdigest(),
+    }
+
+
+def validate_dockerfile(policy: dict, dockerfile_raw: bytes) -> str:
+    try:
+        dockerfile_text = dockerfile_raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Dockerfile is not UTF-8") from exc
+    from_lines = [
+        line.strip()
+        for line in dockerfile_text.splitlines()
+        if line.strip().startswith("FROM ")
+    ]
+    expected = [
+        f"FROM {policy['base_images']['build']} AS build",
+        f"FROM {policy['base_images']['runtime']} AS runtime",
+    ]
+    if from_lines != expected:
+        raise ValueError("Dockerfile FROM stages do not match the exact reviewed base-image digests")
+    return "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest()
+
+
+def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[str, str]]]:
+    if policy.get("schema") != 1 or evidence.get("schema") != 1:
+        raise ValueError("unsupported evidence or policy schema")
+
+    expected_base_images = {
+        "build": "cgr.dev/chainguard/python:latest-dev@sha256:debc96cee31cdff9b5b26fb8cc95c5bf7ebcd3ed13ec8f4f04d010ade64ef4e6",
+        "runtime": "cgr.dev/chainguard/python:latest@sha256:dd08a27c51a87d7a29f8c77c7795828a97f642bcd230359419e8e7e46ca1a2fd",
+    }
+    if policy.get("base_images") != expected_base_images:
+        raise ValueError("base image digests differ from the reviewed Chainguard images")
+
+    expected_runtime_packages = {
+        "python-3.15-runtime": "3.15.3_git20261211-r0",
+        "openssl-4.0-libcrypto": "4.0.4-r4",
+        "openssl-4.0-libssl": "4.0.4-r4",
+        "sqlite-libs": "3.55.0-r0",
+        "ca-certificates-bundle": "20261118-r0",
+    }
+    if policy.get("runtime_packages") != expected_runtime_packages:
+        raise ValueError("runtime package policy differs from the reviewed SBOM package set")
+
+    packages = _sbom_packages(sbom)
+    for name, version in expected_runtime_packages.items():
+        if (name, version) not in packages:
+            raise ValueError(f"runtime SBOM does not contain exact package {name}={version}")
+    forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
+    present_forbidden = sorted(name for name, _ in packages if name.lower() in forbidden_packages)
+    if present_forbidden:
+        raise ValueError("runtime SBOM contains build or shell packages: " + ", ".join(present_forbidden))
+
+    invariants = evidence.get("invariants")
+    required_invariants = {
+        "sqlite_cli_absent", "sqlite_runtime_patched", "openssl_runtime_verified",
+        "system_openssl_mapped", "ca_trust_available", "no_shell",
+        "no_package_manager", "no_busybox", "no_pip", "no_setuptools",
+        "runtime_user_nonroot", "ssl_get_server_certificate_not_in_execute_path",
+    }
+    if not isinstance(invariants, dict) or any(invariants.get(name) is not True for name in required_invariants):
+        raise ValueError("runtime hardening invariants are incomplete")
+    if evidence.get("runtime_python") != "3.15.3":
+        raise ValueError("runtime Python version differs from the pinned source release")
+    if not isinstance(evidence.get("runtime_openssl"), str) or not evidence["runtime_openssl"].startswith("OpenSSL 4.0.4 "):
+        raise ValueError("runtime OpenSSL version differs from the reviewed runtime")
+    if evidence.get("runtime_sqlite") != "3.55.0":
+        raise ValueError("runtime SQLite version differs from the reviewed runtime")
+    if evidence.get("runtime_uid") != 65532 or evidence.get("runtime_gid") != 65532:
+        raise ValueError("runtime user differs from the Chainguard nonroot identity")
+    if evidence.get("stdlib_security_paths", {}).get("ssl_get_server_certificate_absent") is not True:
+        raise ValueError("application source does not prove the ssl.get_server_certificate path absent")
+    source_digest = evidence.get("source_tree_sha256")
+    dependency_digest = evidence.get("dependency_tree_sha256")
+    if not isinstance(source_digest, str) or not DIGEST.fullmatch(source_digest):
+        raise ValueError("runtime source digest missing")
+    if not isinstance(dependency_digest, str) or not DIGEST.fullmatch(dependency_digest):
+        raise ValueError("runtime dependency digest missing")
+
+    fixed = policy.get("fixed_cves")
+    if not isinstance(fixed, list) or not fixed:
+        raise ValueError("Python fixed-CVE scope missing")
+    fixed_ids = set()
+    for item in fixed:
+        if not isinstance(item, dict) or item.get("package") not in PYTHON_PACKAGE_NAMES:
+            raise ValueError("invalid Python fixed-CVE package scope")
+        if item.get("version") != "3.15.3_git20261211-r0" or item.get("type") not in PACKAGE_TYPES:
+            raise ValueError("Python fixed-CVE scope is not bound to the exact runtime package")
+        scanner_packages = item.get("scanner_packages", [item["package"]])
+        if not isinstance(scanner_packages, list) or not scanner_packages or not set(scanner_packages).issubset(PYTHON_PACKAGE_NAMES):
+            raise ValueError("Python scanner package aliases are not exact runtime components")
+        if not isinstance(item.get("id"), str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", item["id"]):
+            raise ValueError("invalid Python fixed-CVE identifier")
+        if not isinstance(item.get("reviewed_against"), str) or "docs.python.org/3.15/" not in item["reviewed_against"]:
+            raise ValueError("Python fix lacks official 3.15 release evidence")
+        if item["id"] in fixed_ids:
+            raise ValueError("duplicate Python fixed-CVE entry")
+        fixed_ids.add(item["id"])
+
+    not_affected = policy.get("not_affected_cves")
+    if not isinstance(not_affected, list):
+        raise ValueError("not-affected CVE scope missing")
+    not_affected_ids = set()
+    for item in not_affected:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError("invalid not-affected CVE entry")
+        if item["id"] in not_affected_ids or item["id"] in fixed_ids:
+            raise ValueError("duplicate or conflicting CVE disposition")
+        not_affected_ids.add(item["id"])
+        if item.get("justification") not in {"vulnerable_code_not_in_execute_path", "vulnerable_code_not_present"}:
+            raise ValueError("unsupported not-affected justification")
+        if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
+            raise ValueError("not-affected disposition lacks evidence")
+        if item.get("version") not in {"3.15.3_git20261211-r0", "3.55.0-r0"}:
+            raise ValueError("not-affected disposition has an unreviewed package version")
+        if item.get("package") in PYTHON_PACKAGE_NAMES:
+            scanner_packages = item.get("scanner_packages", [item["package"]])
+            if not isinstance(scanner_packages, list) or not scanner_packages or not set(scanner_packages).issubset(PYTHON_PACKAGE_NAMES):
+                raise ValueError("Python not-affected scanner package aliases are not exact runtime components")
+
+    for field in ("issued_at", "author", "role"):
+        value = policy.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"policy issuer metadata missing: {field}")
+    reviewed = policy.get("reviewed_against")
+    if not isinstance(reviewed, list) or not reviewed or any(not isinstance(x, str) or not x.startswith("https://") for x in reviewed):
+        raise ValueError("policy review sources missing")
+    return policy, packages
+
+
+def _grype_rows(report: dict) -> list[dict]:
+    if report.get("source", {}).get("type") != "image":
+        raise ValueError("Grype source is not an image")
+    matches = report.get("matches")
+    if not isinstance(matches, list):
+        raise ValueError("Grype matches missing")
+    rows = []
+    for match in matches:
+        vuln, pkg = match["vulnerability"], match["artifact"]
+        rows.append({
+            "scanner": "grype", "id": vuln["id"], "severity": severity(vuln["severity"]),
+            "package": pkg["name"], "version": pkg["version"], "type": pkg["type"],
+        })
+    return rows
+
+
+def _trivy_rows(report: dict) -> list[dict]:
+    if report.get("ArtifactType") != "container_image":
+        raise ValueError("Trivy source is not a container image")
+    results = report.get("Results")
+    if not isinstance(results, list) or not results:
+        raise ValueError("Trivy results missing")
+    rows = []
+    for result in results:
+        vulnerabilities = result.get("Vulnerabilities")
+        if vulnerabilities is None:
+            continue
+        if not isinstance(vulnerabilities, list):
+            raise ValueError("invalid Trivy vulnerabilities")
+        package_type = "apk" if result.get("Class") == "os-pkgs" and result.get("Type") in {"alpine", "wolfi"} else str(result.get("Type"))
+        for vuln in vulnerabilities:
+            rows.append({
+                "scanner": "trivy", "id": vuln["VulnerabilityID"], "severity": severity(vuln["Severity"]),
+                "package": vuln["PkgName"], "version": vuln["InstalledVersion"], "type": package_type,
+            })
+    return rows
+
+
+def _match_scope(row: dict, scope: dict) -> bool:
+    packages = scope.get("scanner_packages", scope.get("packages", [scope.get("package")]))
+    return (
+        row["id"] == scope.get("id")
+        and row["package"] in packages
+        and row["version"] == scope.get("version")
+        and row["type"] in PACKAGE_TYPES
+    )
+
+
+def evaluate(
+    grype: dict,
+    trivy: dict,
+    evidence: dict,
+    policy: dict,
+    identity: dict,
+    sbom: dict,
+    dockerfile_raw: bytes,
+    base_image_sbom: dict,
+    base_image_sbom_receipt: dict,
+    base_image_sbom_raw: bytes,
+    base_image_sbom_receipt_raw: bytes,
+    base_image_verified_attestation_raw: bytes,
+) -> dict:
+    policy, _ = _policy(policy, evidence, sbom)
+    base_image_evidence = validate_chainguard_base_image_sbom(
+        policy,
+        base_image_sbom,
+        base_image_sbom_receipt,
+        base_image_sbom_raw,
+        base_image_sbom_receipt_raw,
+        base_image_verified_attestation_raw,
+    )
+    dockerfile_sha256 = validate_dockerfile(policy, dockerfile_raw)
+    config = identity.get("config_digest")
+    manifest = identity.get("manifest_digest")
+    if not isinstance(config, str) or not DIGEST.fullmatch(config):
+        raise ValueError("invalid config digest")
+    if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
+        raise ValueError("invalid manifest digest")
+    if grype.get("source", {}).get("target", {}).get("imageID") != config:
+        raise ValueError("Grype identity mismatch")
+    if grype.get("source", {}).get("target", {}).get("manifestDigest") != identity.get("scanner_manifest_digest"):
+        raise ValueError("Grype manifest mismatch")
+    if trivy.get("Metadata", {}).get("ImageID") != config:
+        raise ValueError("Trivy identity mismatch")
+
+    resolved, unresolved = [], []
+    scopes = policy["fixed_cves"] + policy["not_affected_cves"]
+    for row in _grype_rows(grype) + _trivy_rows(trivy):
+        matched = next((scope for scope in scopes if _match_scope(row, scope)), None)
+        if matched is None:
+            unresolved.append(row)
+            continue
+        disposition = "fixed" if matched in policy["fixed_cves"] else "not_affected"
+        if disposition == "not_affected" and matched["id"] == "CVE-2026-19552":
+            if evidence["invariants"]["ssl_get_server_certificate_not_in_execute_path"] is not True:
+                unresolved.append(row)
+                continue
+        if disposition == "not_affected" and matched["id"] == "CVE-2026-119586":
+            if evidence["invariants"]["sqlite_cli_absent"] is not True:
+                unresolved.append(row)
+                continue
+        resolved.append({
+            **row,
+            "disposition": disposition,
+            "justification": matched.get("justification"),
+            "evidence": matched.get("evidence", matched.get("reviewed_against")),
+        })
+
+    return {
+        "schema": 1,
+        "image_manifest_digest": manifest,
+        "scanner_manifest_digest": identity["scanner_manifest_digest"],
+        "image_config_digest": config,
+        "dockerfile_sha256": dockerfile_sha256,
+        **{f"{key}_sha256": value for key, value in base_image_evidence.items()},
+        "python_source_commit": policy["python_source_commit"],
+        "resolved": sorted(resolved, key=lambda x: (x["scanner"], x["id"], x["package"])),
+        "unresolved": sorted(unresolved, key=lambda x: (x["scanner"], x["id"], x["package"])),
+    }
+
+
+def release_vex(
+    policy: dict,
+    evidence: dict,
+    identity: dict,
+    policy_sha256: str,
+    generator_sha256: str,
+    sbom_sha256: str,
+    dockerfile_sha256: str,
+    base_image_sbom_sha256: str,
+    base_image_attestation_sha256: str,
+) -> dict:
+    if any(not DIGEST.fullmatch(value) for value in (
+        policy_sha256, generator_sha256, sbom_sha256, dockerfile_sha256,
+        base_image_sbom_sha256, base_image_attestation_sha256,
+    )):
+        raise ValueError("invalid policy, generator, SBOM or Dockerfile digest")
+    manifest = identity.get("manifest_digest")
+    if not isinstance(manifest, str) or not DIGEST.fullmatch(manifest):
+        raise ValueError("invalid manifest digest")
+    product_id = identity.get("product_id")
+    if not isinstance(product_id, str) or not product_id.startswith("https://github.com/") or not product_id.endswith("/" + manifest.split(":", 1)[1]):
+        raise ValueError("invalid product identifier")
+
+    doc_hash = hashlib.sha256("|".join([
+        manifest, policy_sha256, sbom_sha256, dockerfile_sha256,
+        base_image_sbom_sha256, base_image_attestation_sha256,
+        evidence["source_tree_sha256"], evidence["dependency_tree_sha256"], generator_sha256,
+    ]).encode()).hexdigest()
+    statements = []
+    scopes = [(item, "fixed") for item in policy["fixed_cves"]] + [
+        (item, "not_affected") for item in policy["not_affected_cves"]
+    ]
+    for scope, status in scopes:
+        packages = scope.get("packages", [scope.get("package")])
+        purl_package = scope.get("purl_package")
+        purls = [
+            f"pkg:apk/wolfi/{purl_package or package}@{scope['version']}?arch=x86_64"
+            for package in sorted(packages)
+        ]
+        statement = {
+            "vulnerability": {
+                "@id": "https://www.cve.org/CVERecord?id=" + scope["id"],
+                "name": scope["id"],
+            },
+            "timestamp": policy["issued_at"],
+            "products": [{
+                "@id": product_id,
+                "hashes": {"sha-256": manifest.split(":", 1)[1]},
+                "subcomponents": [
+                    {"@id": purl, "identifiers": {"purl": purl}}
+                    for purl in purls
+                ],
+            }],
+            "status": status,
+            "impact_statement": (
+                "Fixed by the reviewed CPython 3.15.3 source release."
+                if status == "fixed" else scope["evidence"]
+            ),
+            "status_notes": (
+                "Disposition is bound to the exact runtime SBOM, OCI manifest, "
+                f"and application/dependency source digests. Policy sha256:{policy_sha256.split(':', 1)[1]}; SBOM {sbom_sha256}; "
+                f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}; Dockerfile {dockerfile_sha256}; "
+                f"Chainguard base SBOM {base_image_sbom_sha256}; verified attestation {base_image_attestation_sha256}; "
+                f"CPython source commit {policy['python_source_commit']}."
+            ),
+        }
+        if status == "not_affected":
+            statement["justification"] = scope["justification"]
+        statements.append(statement)
+
+    return {
+        "@context": "https://openvex.dev/ns/v0.2.0",
+        "@id": f"https://github.com/milos-plavsic/enterprise-rag-system/security/vex/release/{doc_hash}",
+        "author": policy["author"],
+        "role": policy["role"],
+        "timestamp": policy["issued_at"],
+        "version": 1,
+        "tooling": "enterprise-rag-system/scripts/evaluate_release_findings.py " + generator_sha256,
+        "statements": statements,
+    }
+
+
+def input_evidence_sha256(
+    grype_raw: bytes,
+    trivy_raw: bytes,
+    runtime_raw: bytes,
+    policy_raw: bytes,
+    identity_raw: bytes,
+    sbom_raw: bytes,
+    dockerfile_raw: bytes,
+    generator_raw: bytes,
+    base_image_sbom_raw: bytes,
+    base_image_sbom_receipt_raw: bytes,
+    base_image_verified_attestation_raw: bytes,
+) -> dict[str, str]:
+    return {
+        "grype_report": "sha256:" + hashlib.sha256(grype_raw).hexdigest(),
+        "trivy_report": "sha256:" + hashlib.sha256(trivy_raw).hexdigest(),
+        "runtime_evidence": "sha256:" + hashlib.sha256(runtime_raw).hexdigest(),
+        "release_policy": "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
+        "image_identity": "sha256:" + hashlib.sha256(identity_raw).hexdigest(),
+        "sbom_report": "sha256:" + hashlib.sha256(sbom_raw).hexdigest(),
+        "base_image_sbom": "sha256:" + hashlib.sha256(base_image_sbom_raw).hexdigest(),
+        "base_image_sbom_receipt": "sha256:" + hashlib.sha256(base_image_sbom_receipt_raw).hexdigest(),
+        "base_image_verified_attestation": "sha256:" + hashlib.sha256(base_image_verified_attestation_raw).hexdigest(),
+        "dockerfile": "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest(),
+        "decision_generator": "sha256:" + hashlib.sha256(generator_raw).hexdigest(),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("grype", type=Path)
+    parser.add_argument("trivy", type=Path)
+    parser.add_argument("evidence", type=Path)
+    parser.add_argument("policy", type=Path)
+    parser.add_argument("identity", type=Path)
+    parser.add_argument("--sbom", type=Path, required=True)
+    parser.add_argument("--base-image-sbom", type=Path, required=True)
+    parser.add_argument("--base-image-sbom-receipt", type=Path, required=True)
+    parser.add_argument("--base-image-sbom-verified-attestation", type=Path, required=True)
+    parser.add_argument("--dockerfile", type=Path, required=True)
+    parser.add_argument("decisions", type=Path)
+    parser.add_argument("vex", type=Path)
+    args = parser.parse_args()
+
+    grype_raw = args.grype.read_bytes()
+    trivy_raw = args.trivy.read_bytes()
+    runtime_raw = args.evidence.read_bytes()
+    policy_raw = args.policy.read_bytes()
+    identity_raw = args.identity.read_bytes()
+    sbom_raw = args.sbom.read_bytes()
+    base_image_sbom_raw = args.base_image_sbom.read_bytes()
+    base_image_sbom_receipt_raw = args.base_image_sbom_receipt.read_bytes()
+    base_image_verified_attestation_raw = args.base_image_sbom_verified_attestation.read_bytes()
+    dockerfile_raw = args.dockerfile.read_bytes()
+    generator_raw = Path(__file__).read_bytes()
+    grype = strict_json_loads(grype_raw)
+    trivy = strict_json_loads(trivy_raw)
+    evidence = strict_json_loads(runtime_raw)
+    policy = strict_json_loads(policy_raw)
+    identity = strict_json_loads(identity_raw)
+    sbom = strict_json_loads(sbom_raw)
+    base_image_sbom = strict_json_loads(base_image_sbom_raw)
+    base_image_sbom_receipt = strict_json_loads(base_image_sbom_receipt_raw)
+
+    decisions = evaluate(
+        grype, trivy, evidence, policy, identity, sbom, dockerfile_raw,
+        base_image_sbom, base_image_sbom_receipt, base_image_sbom_raw,
+        base_image_sbom_receipt_raw, base_image_verified_attestation_raw,
+    )
+    decisions["input_evidence_sha256"] = input_evidence_sha256(
+        grype_raw, trivy_raw, runtime_raw, policy_raw, identity_raw, sbom_raw,
+        dockerfile_raw, generator_raw, base_image_sbom_raw,
+        base_image_sbom_receipt_raw, base_image_verified_attestation_raw,
+    )
+    args.decisions.write_text(json.dumps(decisions, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    generator_sha256 = "sha256:" + hashlib.sha256(generator_raw).hexdigest()
+    sbom_sha256 = "sha256:" + hashlib.sha256(sbom_raw).hexdigest()
+    dockerfile_sha256 = "sha256:" + hashlib.sha256(dockerfile_raw).hexdigest()
+    base_image_sbom_sha256 = "sha256:" + hashlib.sha256(base_image_sbom_raw).hexdigest()
+    base_image_attestation_sha256 = "sha256:" + hashlib.sha256(base_image_verified_attestation_raw).hexdigest()
+    vex = release_vex(
+        policy, evidence, identity,
+        "sha256:" + hashlib.sha256(policy_raw).hexdigest(),
+        generator_sha256,
+        sbom_sha256,
+        dockerfile_sha256,
+        base_image_sbom_sha256,
+        base_image_attestation_sha256,
+    )
+    args.vex.write_text(json.dumps(vex, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for row in decisions["unresolved"]:
+        print(json.dumps(row, sort_keys=True))
+    return int(bool(decisions["unresolved"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

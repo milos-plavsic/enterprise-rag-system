@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import sqlite3
@@ -11,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from document_source import KEY, sync
+from strict_json import loads as strict_json_loads
 from production_runtime import deployment_lock
 from production_store import ProductionStore, ROLES, validate_subject
 from rag_service import MAX_DOCUMENTS
@@ -33,7 +33,7 @@ def _authority(path: Path, expected: str) -> dict:
         raw = stream.read(131_073)
     if len(raw) > 131_072 or hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("approved recovery record digest mismatch")
-    record = json.loads(raw)
+    record = strict_json_loads(raw)
     if not isinstance(record, dict) or set(record) != {"source_manifest_sha256", "source_history", "unmanaged"}:
         raise ValueError("invalid recovery record")
     manifest, unmanaged = record["source_manifest_sha256"], record["unmanaged"]

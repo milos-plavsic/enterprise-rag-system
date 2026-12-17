@@ -4,7 +4,8 @@ import time
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
-from auth_oidc import OIDCAuthenticator
+from auth_oidc import BoundedJWKSClient, OIDCAuthenticator
+from jwt.exceptions import PyJWKClientError
 
 ISSUER="https://identity.example.test/"
 AUDIENCE="enterprise-rag"
@@ -86,3 +87,19 @@ def test_partial_oidc_settings_never_fall_back_to_demo_tokens(monkeypatch):
     with pytest.raises(RuntimeError,match="must include"):
         authenticator()
     authenticator.cache_clear()
+
+
+def test_jwks_duplicate_security_properties_are_rejected(monkeypatch):
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self, amount):
+            return b'{"keys":[{"kty":"RSA","kid":"trusted","kid":"attacker"}]}'
+
+    class Opener:
+        def open(self, *args, **kwargs): return Response()
+
+    monkeypatch.setattr("auth_oidc.build_opener", lambda *args: Opener())
+    client = BoundedJWKSClient(JWKS, timeout=1)
+    with pytest.raises(PyJWKClientError, match="invalid JWKS response"):
+        client.fetch_data()

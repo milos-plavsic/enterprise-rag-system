@@ -34,7 +34,7 @@ services:
     profiles: [local-model]
     image: ghcr.io/ggml-org/llama.cpp:server@sha256:c7d58273d753d33a352e5c41ab300c5ae040a16fa4b202231bb606478065c124
     command: ["-m", "/models/reference.gguf", "--alias", "reference", "--host", "0.0.0.0", "--port", "8080", "-c", "4096", "-t", "2", "--parallel", "1", "--no-webui"]
-    user: "10001:10001"
+    user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
