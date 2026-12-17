@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # DHI evaluation only. The dev image is a builder; the non-dev DHI image is
 # the final runtime. A successful evaluation is not release approval.
 ARG BUILD_BASE
