@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # DHI Alpine evaluation only. The dev image is a builder; the non-dev DHI
 # image is the final runtime. The base already carries the patched SQLite
 # shared library; no CLI or package overlay is needed.
