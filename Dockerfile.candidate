@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Evaluation only. A successful build is not an approved release.
 # The caller resolves the public base tag to a digest before building.
 ARG BASE
