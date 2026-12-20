@@ -245,7 +245,6 @@ jobs:
           IDENTITY: ${{ steps.identity.outcome }}
           GATE: ${{ steps.gate.outcome }}
           SBOM: ${{ steps.sbom.outcome }}
-          DHI_ATTESTATION: ${{ steps.dhi_attestation.outcome }}
         run: |
           set -euo pipefail
           # A candidate that fails a runtime, deployment-smoke, or vulnerability
