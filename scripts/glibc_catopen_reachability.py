@@ -1,0 +1,109 @@
+"""Inspect every ELF in an exported runtime rootfs for glibc catopen reachability."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path, PurePosixPath
+
+ELF_MAGIC = b"\x7fELF"
+CATOPEN_NAME = re.compile(r"^catopen(?:@|$)")
+
+
+def has_undefined_catopen(readelf_output: str) -> bool:
+    for line in readelf_output.splitlines():
+        fields = line.split()
+        if "UND" not in fields:
+            continue
+        index = fields.index("UND")
+        if any(CATOPEN_NAME.match(field) for field in fields[index + 1:]):
+            return True
+    return False
+
+
+def _is_safe_member(name: str) -> bool:
+    path = PurePosixPath(name)
+    return not path.is_absolute() and all(part not in ("", ".", "..") for part in path.parts)
+
+
+def scan_rootfs_tar(path: Path) -> dict:
+    readelf = shutil.which("readelf")
+    if readelf is None:
+        raise RuntimeError("readelf is required to inspect runtime ELF dynamic symbols")
+
+    tar_hash = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            tar_hash.update(chunk)
+
+    elf_count = 0
+    imports: list[dict] = []
+    dynamic_string_refs: list[str] = []
+    with tarfile.open(path, mode="r:*") as archive, tempfile.TemporaryDirectory(
+        prefix="rag-glibc-catopen-"
+    ) as temporary:
+        for member in archive:
+            if not member.isfile() or not _is_safe_member(member.name):
+                continue
+            if member.size < 4 or member.size > 128 * 1024 * 1024:
+                continue
+            extracted = archive.extractfile(member)
+            if extracted is None:
+                continue
+            raw = extracted.read()
+            if not raw.startswith(ELF_MAGIC):
+                continue
+            elf_count += 1
+            if b"catopen" in raw and PurePosixPath(member.name).name not in {
+                "libc.so.6", "libc.so"
+            }:
+                dynamic_string_refs.append(member.name)
+
+            target = Path(temporary) / f"elf-{elf_count}"
+            target.write_bytes(raw)
+            result = subprocess.run(
+                [readelf, "--wide", "--dyn-syms", str(target)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    f"readelf failed for runtime ELF member {member.name}: "
+                    f"{result.stderr.strip()}"
+                )
+            if has_undefined_catopen(result.stdout):
+                imports.append({"path": member.name, "kind": "undefined-dynamic-symbol"})
+
+    return {
+        "schema": 1,
+        "rootfs_tar_sha256": "sha256:" + tar_hash.hexdigest(),
+        "elf_files_scanned": elf_count,
+        "catopen_undefined_imports": imports,
+        "catopen_dynamic_string_references": sorted(set(dynamic_string_refs)),
+        "catopen_not_in_runtime_elf_imports": not imports and not dynamic_string_refs,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("rootfs_tar", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    evidence = scan_rootfs_tar(args.rootfs_tar)
+    args.output.write_text(
+        json.dumps(evidence, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    print(json.dumps(evidence, sort_keys=True))
+    return 0 if evidence["catopen_not_in_runtime_elf_imports"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
