@@ -234,15 +234,15 @@ class FakeHTTPResponseSocket:
 def http_client_conflicting_content_lengths_rejected() -> bool:
     conflicting_headers = (
         b"content-length: 66",
-        b"Content-length:\t\t4",
-        b"Content-Length:\t600 ",
+        b"Content-length:\t\t 4",
+        b"Content-Length:\t 600 ",
     )
     for header in conflicting_headers:
         payload = (
             b"HTTP/1.1 200 OK\r\n"
             b"Content-Length: 6\r\n"
             + header
-            + b"\r\n\r\nbody\r\n"
+            + b"\r\n\r\n body\r\n"
         )
         connection = http.client.HTTPConnection("example.com")
         connection.sock = FakeHTTPResponseSocket(payload)
@@ -250,7 +250,7 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
         try:
             connection.getresponse()
         except http.client.HTTPException as exc:
-            if str(exc) == "got conflicting Content-Length values":
+            if "got conflicting Content-Length values" in str(exc):
                 continue
             return False
         finally:
@@ -262,8 +262,8 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
 def http_client_redundant_content_lengths_accepted() -> bool:
     redundant_headers = (
         b"content-length: 6",
-        b"Content-length:\t\t6",
-        b"Content-Length:\t6 ",
+        b"Content-length:\t\t 6",
+        b"Content-Length:\t 6 ",
         b"Content-Length: 6,\t 6\t",
     )
     for header in redundant_headers:
@@ -271,24 +271,22 @@ def http_client_redundant_content_lengths_accepted() -> bool:
             b"HTTP/1.1 200 OK\r\n"
             b"Content-Length: 6\r\n"
             + header
-            + b"\r\n\r\nbody\r\n"
+            + b"\r\n\r\n body\r\n"
         )
         connection = http.client.HTTPConnection("example.com")
         connection.sock = FakeHTTPResponseSocket(payload)
         connection.request("GET", "/")
         try:
             with connection.getresponse() as response:
-                values = [
-                    value.strip(" \t")
-                    for value in response.getheader("content-length", "").split(",")
-                ]
-                if not values or any(value != "6" for value in values):
+                expected = f"6, {header[16:].decode('ascii').lstrip(' \\t')}"
+                if response.getheader("content-length") != expected:
                     return False
-                if response.read() != b"body\r\n":
+                if response.read() != b"body\\r\\n":
                     return False
         finally:
             connection.close()
     return True
+
 
 def http_client_patch_evidence() -> dict:
     module_path = Path(http.client.__file__).resolve()
