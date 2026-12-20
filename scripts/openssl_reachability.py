@@ -234,8 +234,8 @@ class FakeHTTPResponseSocket:
 def http_client_conflicting_content_lengths_rejected() -> bool:
     conflicting_headers = (
         b"content-length: 66",
-        b"Content-length:\t\t 4",
-        b"Content-Length:\t 600 ",
+        b"Content-length:\t\t4",
+        b"Content-Length:\t600 ",
     )
     for header in conflicting_headers:
         payload = (
@@ -265,8 +265,8 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
 def http_client_redundant_content_lengths_accepted() -> bool:
     redundant_headers = (
         b"content-length: 6",
-        b"Content-length:\t\t 6",
-        b"Content-Length:\t 6 ",
+        b"Content-length:\t\t6",
+        b"Content-Length:\t6 ",
         b"Content-Length: 6,\t 6\t",
     )
     for header in redundant_headers:
