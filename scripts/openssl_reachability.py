@@ -320,7 +320,7 @@ def main() -> int:
 
     config = image_config(Path(sys.argv[1]))
     glibc_evidence = strict_json_loads(Path(sys.argv[2]).read_bytes())
-    regex_caller_paths = validate_glibc_regex_elf_evidence(glibc_evidence)
+    validate_glibc_regex_elf_evidence(glibc_evidence)
     if (
         not isinstance(glibc_evidence.get("rootfs_tar_sha256"), str)
         or not re.fullmatch(r"sha256:[0-9a-f]{64}", glibc_evidence["rootfs_tar_sha256"])
