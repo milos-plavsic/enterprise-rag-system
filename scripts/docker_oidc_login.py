@@ -6,15 +6,16 @@ DOCKER_CONFIG directory under RUNNER_TEMP.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import re
 import shutil
+import ssl
 import subprocess
 import sys
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
 
 AUDIENCE = "https://identity.docker.com"
 EXCHANGE_URL = "https://identity.docker.com/oauth/token"
@@ -38,6 +39,63 @@ def _read_json_response(response) -> dict:
     return value
 
 
+def _https_json_request(
+    url: str,
+    *,
+    allowed_host: str | None,
+    github_actions_host: bool = False,
+    method: str,
+    headers: dict[str, str],
+    body: bytes | None = None,
+) -> dict:
+    """Make a bounded TLS-verified request to one explicitly trusted HTTPS host."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        raise OIDCLoginError("OIDC endpoint URL contains an invalid port") from None
+
+    github_host_ok = (
+        github_actions_host
+        and host.endswith(".actions.githubusercontent.com")
+        and host.count(".") == 3
+        and re.fullmatch(r"[a-z0-9-]+\.actions\.githubusercontent\.com", host) is not None
+    )
+    fixed_host_ok = allowed_host is not None and host == allowed_host
+    if (
+        parsed.scheme != "https"
+        or not (fixed_host_ok or github_host_ok)
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+    ):
+        raise OIDCLoginError("OIDC endpoint URL is not an approved HTTPS destination")
+
+    target = parsed.path or "/"
+    if parsed.query:
+        target += "?" + parsed.query
+
+    connection = http.client.HTTPSConnection(
+        host,
+        port=443,
+        timeout=15,
+        context=ssl.create_default_context(),
+    )
+    try:
+        connection.request(method, target, body=body, headers=headers)
+        response = connection.getresponse()
+        if not 200 <= response.status < 300:
+            raise OIDCLoginError(f"OIDC provider request failed with HTTP {response.status}")
+        return _read_json_response(response)
+    except OIDCLoginError:
+        raise
+    except (http.client.HTTPException, OSError, TimeoutError):
+        raise OIDCLoginError("OIDC provider request failed") from None
+    finally:
+        connection.close()
+
 def request_github_identity_token(environ: dict[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
     request_url = env.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
@@ -50,21 +108,16 @@ def request_github_identity_token(environ: dict[str, str] | None = None) -> str:
              if key != "audience"]
     query.append(("audience", AUDIENCE))
     url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
-    request = Request(
+    value = _https_json_request(
         url,
+        allowed_host=None,
+        github_actions_host=True,
+        method="GET",
         headers={
             "Authorization": f"Bearer {request_token}",
             "Accept": "application/json",
         },
-        method="GET",
     )
-    try:
-        with urlopen(request, timeout=15) as response:
-            value = _read_json_response(response)
-    except HTTPError as exc:
-        raise OIDCLoginError(f"GitHub OIDC token request failed with HTTP {exc.code}") from None
-    except (URLError, TimeoutError, OSError):
-        raise OIDCLoginError("GitHub OIDC token request failed") from None
 
     token = value.get("value")
     if not isinstance(token, str) or not token:
@@ -82,19 +135,13 @@ def exchange_docker_token(identity_token: str, connection_id: str) -> str:
         "connection_id": connection_id,
         "expires_in": "300",
     }).encode("ascii")
-    request = Request(
+    value = _https_json_request(
         EXCHANGE_URL,
-        data=form,
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        allowed_host="identity.docker.com",
         method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        body=form,
     )
-    try:
-        with urlopen(request, timeout=15) as response:
-            value = _read_json_response(response)
-    except HTTPError as exc:
-        raise OIDCLoginError(f"Docker OIDC token exchange failed with HTTP {exc.code}") from None
-    except (URLError, TimeoutError, OSError):
-        raise OIDCLoginError("Docker OIDC token exchange failed") from None
 
     token = value.get("access_token")
     if not isinstance(token, str) or not token:
