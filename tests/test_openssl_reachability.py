@@ -144,3 +144,28 @@ def test_image_config_rejects_unpinned_process_locale(tmp_path):
     }}]))
     with pytest.raises(RuntimeError, match="locale must be pinned"):
         reachability.image_config(path)
+
+
+def test_runtime_module_imports_use_explicit_application_root(tmp_path, monkeypatch):
+    import sys
+
+    package = tmp_path / "rag_runtime_fixture"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    module = package / "runtime.py"
+    module.write_text("VALUE = 'loaded from explicit application root'\n")
+
+    monkeypatch.setattr(reachability, "APP", tmp_path)
+    monkeypatch.setattr(
+        reachability, "APPLICATION_RUNTIME_MODULES", ("rag_runtime_fixture.runtime",)
+    )
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.delitem(sys.modules, "rag_runtime_fixture", raising=False)
+    monkeypatch.delitem(sys.modules, "rag_runtime_fixture.runtime", raising=False)
+
+    assert reachability.import_application_runtime_modules() == [
+        "rag_runtime_fixture.runtime"
+    ]
+    loaded = sys.modules["rag_runtime_fixture.runtime"]
+    assert loaded.VALUE == "loaded from explicit application root"
+    assert Path(loaded.__file__).resolve() == module.resolve()

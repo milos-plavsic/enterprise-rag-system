@@ -178,7 +178,19 @@ def source_tree_avoids_ncurses_form_loading(root: Path) -> bool:
     return True
 
 
-def import_application_runtime_modules() -> list[str]:
+def import_application_runtime_modules(root: Path | None = None) -> list[str]:
+    """Import runtime modules with /app explicitly present on sys.path.
+
+    This probe is executed by absolute path from a read-only bind mount, which
+    makes sys.path[0] the mount directory rather than the application root.
+    """
+    application_root = (root or APP).resolve()
+    if not application_root.is_dir():
+        raise RuntimeError(f"application root is missing: {application_root}")
+    application_path = str(application_root)
+    if application_path not in sys.path:
+        sys.path.insert(0, application_path)
+
     imported = []
     for module_name in APPLICATION_RUNTIME_MODULES:
         importlib.import_module(module_name)
