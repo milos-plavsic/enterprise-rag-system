@@ -1,4 +1,8 @@
-from scripts.glibc_catopen_reachability import (\n    _is_safe_member,\n    has_libc_soname,\n    has_undefined_catopen,\n)
+from scripts.glibc_catopen_reachability import (
+    _is_safe_member,
+    has_libc_soname,
+    has_undefined_catopen,
+)
 
 
 def test_detects_undefined_catopen_dynamic_symbol():
