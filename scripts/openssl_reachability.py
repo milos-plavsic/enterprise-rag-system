@@ -9,6 +9,7 @@ import importlib
 import importlib.metadata
 import json
 import os
+import re
 import shutil
 import ssl
 import sqlite3
@@ -424,10 +425,10 @@ def main() -> int:
         "http_client_security_patch": http_patch,
         "glibc_catopen_evidence": glibc_evidence,
         "glibc_regex_runtime_evidence": {
-            "scanner_callers": sorted(
+            "scanner_callers": [
                 {"path": path, "symbol": symbol}
-                for path, symbol in EXPECTED_GLIBC_REGEX_CALLERS
-            ),
+                for path, symbol in sorted(EXPECTED_GLIBC_REGEX_CALLERS)
+            ],
             "mapped_libraries": regex_library_paths,
             "source_dynamic_loading_absent": True,
             "application_modules_imported": application_modules,
