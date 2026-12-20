@@ -427,7 +427,9 @@ def main() -> int:
         "glibc_regex_runtime_evidence": {
             "scanner_callers": [
                 {"path": path, "symbol": symbol}
-                for path, symbol in sorted(EXPECTED_GLIBC_REGEX_CALLERS)
+                for path, symbol in sorted(
+                    EXPECTED_GLIBC_REGEX_CALLERS, key=lambda item: (item[1], item[0])
+                )
             ],
             "mapped_libraries": regex_library_paths,
             "source_dynamic_loading_absent": True,
