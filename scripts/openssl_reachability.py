@@ -248,7 +248,7 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
         connection.sock = FakeHTTPResponseSocket(payload)
         connection.request("GET", "/")
         try:
-            connection.getresponse()
+            response = connection.getresponse()
         except http.client.HTTPException as exc:
             if "got conflicting Content-Length values" in str(exc):
                 continue
@@ -256,9 +256,21 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
                 f"conflicting Content-Length header raised {type(exc).__name__}: {exc}; "
                 f"header={header!r}"
             ) from exc
+        else:
+            parser_code = http.client.HTTPResponse.begin.__code__
+            parsed_values = response.headers.get_all("content-length", ())
+            raise RuntimeError(
+                f"conflicting Content-Length header was accepted: {header!r}; "
+                f"parsed_values={parsed_values!r}; "
+                f"parser_module={http.client.__file__!r}; "
+                f"parser_code_file={parser_code.co_filename!r}; "
+                f"parser_names={parser_code.co_names!r}; "
+                f"parser_locals={parser_code.co_varnames!r}; "
+                f"response_class={type(response)!r}; "
+                f"response_class_matches={type(response) is http.client.HTTPResponse}"
+            )
         finally:
             connection.close()
-        raise RuntimeError(f"conflicting Content-Length header was accepted: {header!r}")
     return True
 
 
