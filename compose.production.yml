@@ -2,7 +2,7 @@
 name: enterprise-rag
 x-runtime: &runtime
   image: ${RAG_IMAGE:?set the approved image by digest}
-  user: "65532:65532"
+  user: "${RAG_UID:-65532}:${RAG_GID:-65532}"
   init: true
   read_only: true
   cap_drop: [ALL]
