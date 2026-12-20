@@ -140,3 +140,13 @@ def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> 
     assert "for stage in RUNTIME SMOKE GATE; do" in workflow
     assert "for stage in RUNTIME SMOKE IDENTITY GATE; do" not in workflow
     assert "evaluation/image.tar" in workflow
+
+
+def test_pull_request_base_evaluation_never_receives_registry_secrets() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+
+    # This workflow executes code from the PR merge ref. Keep it credential-free.
+    assert "secrets." not in workflow
+    assert "docker login" not in workflow
+    assert "REGISTRY_TOKEN" not in workflow
+    assert "DOCKERHUB_TOKEN" not in workflow

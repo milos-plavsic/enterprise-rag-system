@@ -79,38 +79,7 @@ jobs:
       - name: Install pinned OCI identity verifier dependency
         run: >-
           python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
-      - name: Authenticate to Docker Hub when credentials are configured
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
-            printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
-          else
-            echo "::notice::Docker Hub credentials are not configured; candidate pulls will use anonymous access."
-          fi
-      - name: Authenticate to Chainguard registry when credentials are configured
-        if: matrix.name == 'chainguard-dev'
-        env:
-          REGISTRY_USERNAME: ${{ secrets.CHAINGUARD_REGISTRY_USERNAME }}
-          REGISTRY_TOKEN: ${{ secrets.CHAINGUARD_REGISTRY_TOKEN }}
-        run: |
-          if [[ -n "$REGISTRY_USERNAME" && -n "$REGISTRY_TOKEN" ]]; then
-            printf '%s' "$REGISTRY_TOKEN" | docker login cgr.dev --username "$REGISTRY_USERNAME" --password-stdin
-          else
-            echo "::notice::Chainguard credentials are not configured; testing whether this image permits anonymous pull."
-          fi
-      - name: Authenticate to Docker Hardened Images when credentials are configured
-        if: startsWith(matrix.name, 'docker-hardened')
-        env:
-          REGISTRY_USERNAME: ${{ secrets.DHI_REGISTRY_USERNAME }}
-          REGISTRY_TOKEN: ${{ secrets.DHI_REGISTRY_TOKEN }}
-        run: |
-          if [[ -n "$REGISTRY_USERNAME" && -n "$REGISTRY_TOKEN" ]]; then
-            printf '%s' "$REGISTRY_TOKEN" | docker login dhi.io --username "$REGISTRY_USERNAME" --password-stdin
-          else
-            echo "::notice::Docker Hardened Images credentials are not configured; testing whether this image permits anonymous pull."
-          fi
+      # PR-controlled workflow code must never receive registry credentials. Candidate pulls are anonymous.
       - name: Resolve candidate and record build outcome
         id: build
         continue-on-error: true

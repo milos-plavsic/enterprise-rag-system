@@ -11,7 +11,7 @@ from pathlib import Path
 
 from document_source import KEY, sync
 from strict_json import loads as strict_json_loads
-from production_runtime import deployment_lock
+from production_runtime import catalog_operation_lock, deployment_lock
 from production_store import ProductionStore, ROLES, validate_subject
 from rag_service import MAX_DOCUMENTS
 
@@ -99,7 +99,7 @@ def recover(active: ProductionStore, snapshot_path: Path, authority_path: Path, 
     snapshot = ProductionStore(snapshot_path)
     if snapshot.path == active.path:
         raise ValueError("recovery snapshot cannot be the active catalog")
-    with deployment_lock(active.path):
+    with deployment_lock(active.path), catalog_operation_lock(active.path):
         _require_failed_catalog(active)
         record = _authority(authority_path, authority_sha256)
         manifest = record["source_manifest_sha256"]

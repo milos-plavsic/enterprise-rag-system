@@ -360,6 +360,8 @@ def test_unreviewed_python_cve_remains_unresolved():
         gmatch("CVE-2026-115559", "python-3.15", "3.15.2_git20261211-r0"),
         gmatch("CVE-2026-115559", "python", PYTHON_VERSION),
         gmatch("CVE-2026-115559", "python-3.15", PYTHON_VERSION, package_type="binary"),
+        gmatch("CVE-2026-115559", "python-3.15", PYTHON_VERSION, package_type="rpm"),
+        gmatch("CVE-2026-115559", "python-3.15", PYTHON_VERSION, package_type="deb"),
     ],
 )
 def test_python_fix_requires_exact_package_version_and_type(match):
@@ -528,3 +530,28 @@ def test_dockerfile_requires_exact_pinned_build_and_runtime_digests():
 
 def test_policy_review_sources_are_https():
     assert all(url.startswith("https://") for url in policy()["reviewed_against"])
+
+
+@pytest.mark.parametrize("scanner_type", ["apk", "wolfi", "alpine"])
+def test_apk_family_aliases_are_explicitly_canonicalized(scanner_type):
+    result = evaluate_release(
+        grype(gmatch(
+            "CVE-2026-115559", "python-3.15", PYTHON_VERSION,
+            package_type=scanner_type,
+        )),
+        trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw(),
+    )
+    assert result["unresolved"] == []
+    assert result["resolved"][0]["disposition"] == "fixed"
+
+
+def test_unrelated_package_ecosystem_cannot_match_apk_disposition():
+    result = evaluate_release(
+        grype(gmatch(
+            "CVE-2026-115559", "python-3.15", PYTHON_VERSION,
+            package_type="deb",
+        )),
+        trivy(), evidence(), policy(), identity(), sbom(), dockerfile_raw(),
+    )
+    assert result["resolved"] == []
+    assert result["unresolved"][0]["id"] == "CVE-2026-115559"

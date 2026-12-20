@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
 from disaster_recovery import _authority, recover
 from document_source import sync
-from production_runtime import deployment_lock
+from production_runtime import catalog_operation_lock, deployment_lock
 from production_store import ProductionStore
 from reference.corpus import write
 
@@ -180,3 +182,48 @@ def test_recovery_authority_rejects_duplicate_nested_history_keys(tmp_path):
     expected = hashlib.sha256(raw).hexdigest()
     with pytest.raises(ValueError, match="duplicate JSON object key"):
         _authority(path, expected)
+
+
+def test_catalog_operation_lock_excludes_a_concurrent_process(tmp_path):
+    database = tmp_path / "catalog.sqlite3"
+    code = (
+        "import sys, time; from pathlib import Path; "
+        "from production_runtime import catalog_operation_lock; "
+        "with catalog_operation_lock(Path(sys.argv[1])): "
+        " print('LOCKED', flush=True); time.sleep(1.0)"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, str(database)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == "LOCKED"
+        with pytest.raises(RuntimeError, match="another catalog operation"):
+            with catalog_operation_lock(database):
+                pass
+    finally:
+        child.wait(timeout=5)
+    assert child.returncode == 0
+
+
+def test_restore_refuses_to_race_an_active_catalog_operation(tmp_path):
+    from production_admin import activate_restore
+
+    live = ProductionStore(tmp_path / "live.sqlite3")
+    live.initialize()
+    source = tmp_path / "source"
+    write(source, 1)
+    sync(live, source)
+    snapshot = tmp_path / "snapshot.sqlite3"
+    live.backup(snapshot)
+    ProductionStore(snapshot).clear_principals_for_restore()
+
+    with catalog_operation_lock(live.path):
+        with pytest.raises(RuntimeError, match="another catalog operation"):
+            activate_restore(live, snapshot)
+
+    with live.connect() as db:
+        assert db.execute("SELECT release FROM source_release").fetchone() == (1,)

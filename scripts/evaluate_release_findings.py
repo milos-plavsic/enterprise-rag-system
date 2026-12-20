@@ -29,6 +29,14 @@ else:
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 PACKAGE_TYPES = {"apk", "wolfi"}
+# The policy describes the package-manager family. Grype and Trivy can label
+# APK-family entries as apk, alpine, or wolfi; only these reviewed aliases are
+# canonicalised. Other ecosystems remain distinct and cannot inherit a waiver.
+_PACKAGE_TYPE_ALIASES = {"apk": "apk", "alpine": "apk", "wolfi": "apk"}
+
+
+def _canonical_package_type(value: object) -> object:
+    return _PACKAGE_TYPE_ALIASES.get(value, value) if isinstance(value, str) else value
 PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
 
 
@@ -291,7 +299,7 @@ def _grype_rows(report: dict) -> list[dict]:
         vuln, pkg = match["vulnerability"], match["artifact"]
         rows.append({
             "scanner": "grype", "id": vuln["id"], "severity": severity(vuln["severity"]),
-            "package": pkg["name"], "version": pkg["version"], "type": pkg["type"],
+            "package": pkg["name"], "version": pkg["version"], "type": _canonical_package_type(pkg["type"]),
         })
     return rows
 
@@ -309,7 +317,10 @@ def _trivy_rows(report: dict) -> list[dict]:
             continue
         if not isinstance(vulnerabilities, list):
             raise ValueError("invalid Trivy vulnerabilities")
-        package_type = "apk" if result.get("Class") == "os-pkgs" and result.get("Type") in {"alpine", "wolfi"} else str(result.get("Type"))
+        package_type = (
+            _canonical_package_type(result.get("Type"))
+            if result.get("Class") == "os-pkgs" else str(result.get("Type"))
+        )
         for vuln in vulnerabilities:
             rows.append({
                 "scanner": "trivy", "id": vuln["VulnerabilityID"], "severity": severity(vuln["Severity"]),
@@ -324,7 +335,8 @@ def _match_scope(row: dict, scope: dict) -> bool:
         row["id"] == scope.get("id")
         and row["package"] in packages
         and row["version"] == scope.get("version")
-        and row["type"] in PACKAGE_TYPES
+        and _canonical_package_type(row["type"]) == _canonical_package_type(scope.get("type"))
+        and _canonical_package_type(row["type"]) in PACKAGE_TYPES
     )
 
 
