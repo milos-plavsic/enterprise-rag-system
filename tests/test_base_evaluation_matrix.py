@@ -165,7 +165,9 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     assert "Evaluate docker-hardened-dev" in required
     assert "Evaluate docker-hardened-alpine" in required
     assert "push:" in workflow and "branches: [main]" in workflow
-    assert "github.event_name == 'pull_request'" not in workflow
+    job_definition = workflow.split("  evaluate:", 1)[1].split("    steps:", 1)[0]
+    assert "if:" not in job_definition, "matrix context is unavailable in a job-level if"
+    assert "Record why private DHI evaluation is skipped on pull requests" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
     assert "github.event_name == 'push'" in workflow
     assert "github.event_name == 'workflow_dispatch'" in workflow
@@ -174,6 +176,7 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
 def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     assert "id-token: write" in workflow
+    assert "permissions:" in workflow
     assert "vars.DOCKER_ORG" in workflow
     assert "vars.DOCKER_OIDC_CONNECTION_ID" in workflow
     assert "scripts/docker_oidc_login.py" in workflow

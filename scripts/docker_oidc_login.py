@@ -127,14 +127,18 @@ def docker_login(
     config_path.mkdir(mode=0o700, parents=False)
     os.chmod(config_path, 0o700)
 
-    result = subprocess.run(
-        ["docker", "login", "dhi.io", "--username", organization, "--password-stdin"],
-        input=access_token,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=30,
-    )
+    try:
+        result = subprocess.run(
+            ["docker", "login", "dhi.io", "--username", organization, "--password-stdin"],
+            input=access_token,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        shutil.rmtree(config_path, ignore_errors=True)
+        raise OIDCLoginError("Docker registry login could not be completed") from None
     if result.returncode != 0:
         shutil.rmtree(config_path, ignore_errors=True)
         raise OIDCLoginError(f"Docker registry login failed with exit code {result.returncode}")

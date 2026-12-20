@@ -129,3 +129,23 @@ def test_exchange_failure_does_not_echo_response_body_or_token(monkeypatch):
     with pytest.raises(login.OIDCLoginError, match="HTTP 401") as exc:
         login.exchange_docker_token("sensitive-github-token", "connection-id")
     assert "sensitive-github-token" not in str(exc.value)
+
+
+def test_docker_cli_failure_does_not_echo_access_token(tmp_path, monkeypatch, capsys):
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    config = runner_temp / "docker-config"
+
+    class Result:
+        returncode = 1
+        stdout = ""
+        stderr = "denied"
+
+    def fake_run(_command, **_kwargs):
+        return Result()
+
+    monkeypatch.setattr(login.subprocess, "run", fake_run)
+    with pytest.raises(login.OIDCLoginError, match="exit code 1"):
+        login.docker_login("example-org", "private-access-token", str(config), str(runner_temp))
+    assert not config.exists()
+    assert "private-access-token" not in capsys.readouterr().out
