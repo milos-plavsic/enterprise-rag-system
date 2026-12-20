@@ -444,7 +444,12 @@ def release_vex(
             }],
             "status": status,
             "impact_statement": (
-                "Fixed by the reviewed CPython 3.15.3 source release."
+                (
+                    "Fixed by backporting the exact upstream CPython http.client security patch "
+                    "into the pinned runtime; the in-container conflicting-header regression probe passes."
+                    if scope["id"] == "CVE-2026-147483"
+                    else "Fixed by the reviewed CPython 3.15.3 source release."
+                )
                 if status == "fixed" else scope["evidence"]
             ),
             "status_notes": (
@@ -452,7 +457,10 @@ def release_vex(
                 f"and application/dependency source digests. Policy sha256:{policy_sha256.split(':', 1)[1]}; SBOM {sbom_sha256}; "
                 f"application {evidence['source_tree_sha256']}; dependencies {evidence['dependency_tree_sha256']}; Dockerfile {dockerfile_sha256}; "
                 f"Chainguard base SBOM {base_image_sbom_sha256}; verified attestation {base_image_attestation_sha256}; "
-                f"CPython source commit {policy['python_source_commit']}."
+                f"CPython source commit {policy['python_source_commit']}; "
+                f"HTTP client patch {evidence['http_client_security_patch']['module_sha256']}; "
+                f"glibc rootfs scan {evidence['glibc_catopen_evidence']['rootfs_tar_sha256']}; "
+                f"locale LANG={evidence['runtime_lang']} LC_ALL={evidence['runtime_lc_all']}."
             ),
         }
         if status == "not_affected":
