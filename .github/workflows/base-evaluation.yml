@@ -66,6 +66,7 @@ jobs:
       CANDIDATE_DOCKERFILE: ${{ matrix.dockerfile || 'Dockerfile.candidate' }}
       CANDIDATE: rag-evaluation:${{ matrix.name }}
       RUNTIME_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
+      PURGE_BUSYBOX: ${{ matrix.name != 'chainguard-dev' }}
       RAG_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
       RAG_GID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
     steps:
@@ -138,7 +139,7 @@ jobs:
             base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
             [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
             printf '%s\n' "$base" > evaluation/resolved-base.txt
-            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER" --build-arg "RUNTIME_UID=$RUNTIME_UID" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER" --build-arg "RUNTIME_UID=$RUNTIME_UID" --build-arg "PURGE_BUSYBOX=$PURGE_BUSYBOX" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           fi
           echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
           docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
