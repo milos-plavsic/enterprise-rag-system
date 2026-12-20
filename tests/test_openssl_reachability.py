@@ -122,11 +122,11 @@ def test_glibc_regex_elf_inventory_rejects_unexpected_callers():
 
 def test_ncurses_loader_audit_rejects_curses_and_dynamic_library_calls(tmp_path):
     source = tmp_path / "service.py"
-    source.write_text("import curses\\n")
+    source.write_text("import curses\n")
     assert not reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
-    source.write_text('import ctypes\\nctypes.CDLL("libform.so.6")\\n')
+    source.write_text('import ctypes\nctypes.CDLL("libform.so.6")\n')
     assert not reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
-    source.write_text("def safe():\\n    return 1\\n")
+    source.write_text("def safe():\n    return 1\n")
     assert reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
 
 
