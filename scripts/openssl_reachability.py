@@ -242,7 +242,7 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
             b"HTTP/1.1 200 OK\r\n"
             b"Content-Length: 6\r\n"
             + header
-            + b"\r\n\r\n body\r\n"
+            + b"\r\n\r\nbody\r\n"
         )
         connection = http.client.HTTPConnection("example.com")
         connection.sock = FakeHTTPResponseSocket(payload)
@@ -252,10 +252,13 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
         except http.client.HTTPException as exc:
             if "got conflicting Content-Length values" in str(exc):
                 continue
-            return False
+            raise RuntimeError(
+                f"conflicting Content-Length header raised {type(exc).__name__}: {exc}; "
+                f"header={header!r}"
+            ) from exc
         finally:
             connection.close()
-        return False
+        raise RuntimeError(f"conflicting Content-Length header was accepted: {header!r}")
     return True
 
 
@@ -271,7 +274,7 @@ def http_client_redundant_content_lengths_accepted() -> bool:
             b"HTTP/1.1 200 OK\r\n"
             b"Content-Length: 6\r\n"
             + header
-            + b"\r\n\r\n body\r\n"
+            + b"\r\n\r\nbody\r\n"
         )
         connection = http.client.HTTPConnection("example.com")
         connection.sock = FakeHTTPResponseSocket(payload)
@@ -280,10 +283,18 @@ def http_client_redundant_content_lengths_accepted() -> bool:
             with connection.getresponse() as response:
                 normalized = header[16:].decode("ascii").lstrip(" \t")
                 expected = f"6, {normalized}"
-                if response.getheader("content-length") != expected:
-                    return False
-                if response.read() != b"body\r\n":
-                    return False
+                actual_header = response.getheader("content-length")
+                actual_body = response.read()
+                if actual_header != expected:
+                    raise RuntimeError(
+                        f"duplicate Content-Length normalization mismatch: "
+                        f"actual={actual_header!r}, expected={expected!r}, header={header!r}"
+                    )
+                if actual_body != b"body\r\n":
+                    raise RuntimeError(
+                        f"duplicate Content-Length body mismatch: "
+                        f"actual={actual_body!r}, header={header!r}"
+                    )
         finally:
             connection.close()
     return True
