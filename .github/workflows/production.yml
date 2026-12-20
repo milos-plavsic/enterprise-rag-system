@@ -56,6 +56,14 @@ jobs:
         run: >-
           python3 scripts/image_identity.py rag-build-metadata.json rag-grype.json
           rag-candidate:${GITHUB_SHA} rag-image.tar rag-image-identity.json
+      - name: Collect glibc catopen ELF reachability evidence
+        run: |
+          set -euo pipefail
+          container_id="$(docker create rag-candidate:${GITHUB_SHA})"
+          trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          docker export --output rag-runtime-rootfs.tar "$container_id"
+          python3 scripts/glibc_catopen_reachability.py rag-runtime-rootfs.tar rag-glibc-catopen-evidence.json
+          rm -f rag-runtime-rootfs.tar
       - name: Collect isolated OpenSSL reachability evidence
         run: |
           docker image inspect rag-candidate:${GITHUB_SHA} > rag-image-inspect.json
@@ -65,7 +73,8 @@ jobs:
             --mount "type=bind,src=$PWD/scripts/openssl_reachability.py,dst=/reachability.py,readonly" \
             --mount "type=bind,src=$PWD/scripts/strict_json.py,dst=/strict_json.py,readonly" \
             --mount "type=bind,src=$PWD/rag-image-inspect.json,dst=/image-inspect.json,readonly" \
-            rag-candidate:${GITHUB_SHA} /reachability.py /image-inspect.json - > rag-openssl-evidence.json
+            --mount "type=bind,src=$PWD/rag-glibc-catopen-evidence.json,dst=/glibc-catopen-evidence.json,readonly" \
+            rag-candidate:${GITHUB_SHA} /reachability.py /image-inspect.json /glibc-catopen-evidence.json - > rag-openssl-evidence.json
       - name: Generate deterministic OpenVEX investigation evidence
         run: >-
           python3 scripts/openvex_inventory.py rag-grype.json rag-image-identity.json
@@ -192,6 +201,7 @@ jobs:
             rag-build-metadata.json
             rag-scan-comparison.json
             rag-openssl-evidence.json
+            rag-glibc-catopen-evidence.json
             rag.spdx.json
             security/chainguard-python-runtime.json
             rag-release-decisions.json
