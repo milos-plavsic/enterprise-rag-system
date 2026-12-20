@@ -34,7 +34,7 @@ def _is_safe_member(name: str) -> bool:
 def has_libc_soname(readelf_dynamic_output: str) -> bool:
     """Identify the actual libc provider by ELF SONAME, not a mutable filename."""
     return re.search(
-        r"\\(SONAME\\).*Library soname: \\[libc\\.so\\.6\\]",
+        r"\(SONAME\).*Library soname: \[libc\.so\.6\]",
         readelf_dynamic_output,
     ) is not None
 
