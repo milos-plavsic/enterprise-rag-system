@@ -78,6 +78,7 @@ def evidence():
             "elf_files_scanned": 17,
             "catopen_undefined_imports": [],
             "catopen_dynamic_string_references": [],
+            "elf_without_dynamic_section": [],
             "catopen_not_in_runtime_elf_imports": True,
         },
     }
