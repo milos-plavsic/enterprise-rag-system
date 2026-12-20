@@ -17,20 +17,19 @@ EXPECTED_PACKAGE_MANAGERS = {
     "debian-trixie": "dpkg",
     "docker-hardened-dev": "dpkg",
     "docker-hardened-alpine": "apk",
-    "docker-hardened-fips-alpine": "dhi-alpine",
     "chainguard-dev": "apk",
 }
 
 
 def _matrix_candidates(workflow: str) -> dict[str, str]:
     entries = re.findall(
-        r"(?ms)^\s{10}- name: ([a-z0-9-]+)\n"
+        r"(?ms)^\s{10}- name: ([a-z0-9][a-z0-9.-]*)\n"
         r"(.*?)(?=^\s{10}- name: |^    env:)",
         workflow,
     )
     candidates: dict[str, str] = {}
     for name, block in entries:
-        match = re.search(r"(?m)^\s{12}package_manager: (apk|dpkg|dhi-alpine)\s*$", block)
+        match = re.search(r"(?m)^\s{12}package_manager: (apk|dpkg)\s*$", block)
         assert match is not None, f"{name} must declare its package_manager explicitly"
         candidates[name] = match.group(1)
     return candidates
@@ -58,7 +57,7 @@ def test_runtime_probe_dispatches_only_on_explicit_package_manager() -> None:
     )
 
 
-def test_all_eight_matrix_candidates_are_required_by_branch_protection() -> None:
+def test_matrix_candidates_match_required_check_policy() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
     candidates = _matrix_candidates(workflow)
@@ -69,7 +68,9 @@ def test_all_eight_matrix_candidates_are_required_by_branch_protection() -> None
     }
 
     assert set(candidates) == set(EXPECTED_PACKAGE_MANAGERS)
-    assert required == {f"Evaluate {name}" for name in candidates}
+    # python-alpine-3.25 is an exploratory comparison, not a required gate.
+    required_candidates = set(candidates) - {"python-alpine-3.25"}
+    assert required == {f"Evaluate {name}" for name in required_candidates}
     for check in policy["required_status_checks"]["checks"]:
         if check["context"].startswith("Evaluate "):
             assert check["app_id"] == 15368
@@ -113,7 +114,7 @@ def test_apk_candidates_have_a_runtime_probe() -> None:
         "- name: Exercise identical deployment smoke", 1
     )[0]
 
-    assert re.search(r"(?m)^\\s+apk\\)", runtime_step)
+    assert re.search(r"(?m)^\s+apk\)", runtime_step)
     assert 'Path("/lib/apk/db/installed")' in runtime_step
     assert 'sqlite3.sqlite_version_info >= (3,54,1)' in runtime_step
     assert 'os.getuid()==os.getgid()==65532' in runtime_step
