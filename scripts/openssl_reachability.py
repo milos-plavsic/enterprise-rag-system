@@ -307,7 +307,7 @@ def main() -> int:
         },
     }
     output = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
-    if sys.argv[2] == "-":
+    if sys.argv[3] == "-":
         print(output, end="")
     else:
         Path(sys.argv[3]).write_text(output, encoding="utf-8")
