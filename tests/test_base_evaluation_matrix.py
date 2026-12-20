@@ -98,6 +98,11 @@ def test_generic_candidate_build_dispatches_package_manager_and_runtime_uid() ->
 
     assert 'PACKAGE_MANAGER: ${{ matrix.package_manager }}' in workflow
     assert "RUNTIME_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}" in workflow
+    assert "PURGE_BUSYBOX: ${{ matrix.name != 'chainguard-dev' }}" in workflow
+    assert '--build-arg "PURGE_BUSYBOX=$PURGE_BUSYBOX"' in workflow
+    assert "ARG PURGE_BUSYBOX=true" in dockerfile
+    assert 'if [ "$PURGE_BUSYBOX" = "true" ]; then' in dockerfile
+
     assert '--build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER"' in workflow
     assert '--build-arg "RUNTIME_UID=$RUNTIME_UID"' in workflow
     assert 'RAG_UID: ${{ matrix.package_manager' in workflow
