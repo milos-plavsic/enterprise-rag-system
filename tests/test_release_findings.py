@@ -276,7 +276,7 @@ def test_glibc_catopen_disposition_fails_closed_without_elf_evidence():
     runtime["glibc_catopen_evidence"]["catopen_undefined_imports"] = [
         {"path": "usr/lib/libexample.so", "kind": "undefined-dynamic-symbol"}
     ]
-    with pytest.raises(ValueError, match="CVE-2026-146837 runtime reachability evidence is missing or invalid"):
+    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete"):
         evaluate_release(
             grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35", "High")),
             trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
