@@ -302,7 +302,13 @@ def http_client_patch_evidence() -> dict:
     rejects_conflicts = http_client_conflicting_content_lengths_rejected()
     accepts_identical = http_client_redundant_content_lengths_accepted()
     if not rejects_conflicts or not accepts_identical:
-        raise RuntimeError("CVE-2026-147483 HTTP parser regression probe failed")
+        raise RuntimeError(
+            "CVE-2026-147483 HTTP parser regression probe failed: "
+            f"conflicting_content_lengths_rejected={rejects_conflicts}, "
+            f"identical_content_lengths_accepted={accepts_identical}, "
+            f"module={module_path}, "
+            f"module_sha256=sha256:{hashlib.sha256(HTTP_CLIENT_PATCH.read_bytes()).hexdigest()}"
+        )
     return {
         "upstream_commit": "04a2d78c194449a288525b58f071756d183ac625",
         "module_path": str(module_path),
