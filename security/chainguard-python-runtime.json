@@ -9,7 +9,9 @@
     "openssl-4.0-libcrypto": "4.0.4-r4",
     "openssl-4.0-libssl": "4.0.4-r4",
     "sqlite-libs": "3.55.0-r0",
-    "ca-certificates-bundle": "20261118-r0"
+    "ca-certificates-bundle": "20261118-r0",
+    "glibc-2.44": "2.44-r35",
+    "glibc-2.44-locale-posix": "2.44-r35"
   },
   "python_source_commit": "3f91effd72e814adca4b4694cd35b8d670cec97d",
   "fixed_cves": [
@@ -36,6 +38,20 @@
         "python-3.15",
         "python-3.15-runtime"
       ]
+    },
+    {
+      "id": "CVE-2026-147483",
+      "package": "python-3.15",
+      "version": "3.15.3_git20261211-r0",
+      "type": "apk",
+      "reviewed_against": "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625",
+      "purl_package": "python-3.15-runtime",
+      "scanner_packages": [
+        "python-3.15",
+        "python-3.15-runtime"
+      ],
+      "upstream_patch_commit": "04a2d78c194449a288525b58f071756d183ac625",
+      "evidence": "The exact upstream CPython fix is backported to the pinned CPython 3.15.3 stdlib after verifying the original Lib/http/client.py Git blob. Runtime regression tests prove conflicting Content-Length values are rejected and identical duplicates remain accepted."
     }
   ],
   "not_affected_cves": [
@@ -59,6 +75,18 @@
       "type": "apk",
       "justification": "vulnerable_code_not_present",
       "evidence": "The vulnerability is in the SQLite shell .recover command; the runtime image has sqlite-libs but no sqlite3 executable."
+    },
+    {
+      "id": "CVE-2026-146837",
+      "package": "glibc-2.44",
+      "version": "2.44-r35",
+      "type": "apk",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "evidence": "The immutable runtime root filesystem is scanned across every ELF for undefined catopen imports and non-libc catopen dynamic-string references; none are present. The image and production Compose service pin LANG and LC_ALL to C.UTF-8. A network-facing request cannot supply the process environment, and the runtime does not contain a binary importing catopen.",
+      "purl_package": "glibc-2.44",
+      "scanner_packages": [
+        "glibc-2.44"
+      ]
     }
   ],
   "reviewed_against": [
@@ -66,7 +94,8 @@
     "https://images.chainguard.dev/directory/image/python/sbom",
     "https://www.cve.org/CVERecord?id=CVE-2026-19552",
     "https://www.cve.org/CVERecord?id=CVE-2026-119586",
-    "https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/"
+    "https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/",
+    "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625"
   ],
   "issued_at": "2026-12-08T00:00:00Z",
   "author": "https://github.com/milos-plavsic",
