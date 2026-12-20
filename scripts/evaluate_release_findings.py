@@ -175,6 +175,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         or catopen.get("elf_files_scanned", 0) <= 0
         or catopen.get("catopen_undefined_imports") != []
         or catopen.get("catopen_dynamic_string_references") != []
+        or catopen.get("elf_without_dynamic_section") != []
         or catopen.get("catopen_not_in_runtime_elf_imports") is not True
         or invariants.get("catopen_not_in_runtime_elf_imports") is not True
         or invariants.get("lang_environment_fixed") is not True
