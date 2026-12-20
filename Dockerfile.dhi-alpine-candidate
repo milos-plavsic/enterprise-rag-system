@@ -14,7 +14,7 @@ WORKDIR /app
 RUN python3 -c "import sys; expected=tuple(map(int, '${PYTHON_MINOR}'.split('.'))); assert sys.version_info[:2] == expected, sys.version"
 RUN python3 -m venv /opt/venv
 COPY requirements-runtime.lock .
-RUN apk add --no-cache cargo pkgconf rust
+RUN apk add --no-cache cargo pkgconf rust openssl-dev
 ENV OPENSSL_NO_VENDOR=1 OPENSSL_STATIC=0
 RUN /opt/venv/bin/pip install --no-cache-dir --only-binary=:all: --no-binary=cryptography --require-hashes -r requirements-runtime.lock
 RUN python3 -c "import subprocess; import cryptography.hazmat.bindings._rust as rust_binding; report=subprocess.check_output(['ldd', rust_binding.__file__], text=True); assert 'libcrypto.so.3 =>' in report, report; assert 'cryptography.libs' not in report, report"
