@@ -276,7 +276,7 @@ def test_glibc_catopen_disposition_fails_closed_without_elf_evidence():
     runtime["glibc_catopen_evidence"]["catopen_undefined_imports"] = [
         {"path": "usr/lib/libexample.so", "kind": "undefined-dynamic-symbol"}
     ]
-    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete|glibc catopen"):
+    with pytest.raises(ValueError, match="CVE-2026-146837 runtime reachability evidence is missing or invalid"):
         evaluate_release(
             grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35", "High")),
             trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
@@ -442,6 +442,7 @@ def test_release_vex_binds_runtime_components_and_justifications():
     assert set(statements) == {
         "CVE-2026-115559", "CVE-2026-16052", "CVE-2026-147483",
         "CVE-2026-19552", "CVE-2026-119586", "CVE-2026-146837",
+        "CVE-2026-145112",
     }
     assert statements["CVE-2026-115559"]["status"] == "fixed"
     assert statements["CVE-2026-16052"]["status"] == "fixed"
