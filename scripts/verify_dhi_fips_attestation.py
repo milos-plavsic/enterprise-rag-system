@@ -15,7 +15,7 @@ else:
     from strict_json import loads as strict_json_loads
 
 PREDICATE_TYPE = "https://docker.com/dhi/fips/v0.1"
-IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\\Z")
+IMAGE_DIGEST = re.compile(r"@sha256:([0-9a-f]{64})\Z")
 STATEMENT_TYPES = {
     "https://in-toto.io/Statement/v0.1",
     "https://in-toto.io/Statement/v1",
@@ -105,7 +105,8 @@ def verify_dhi_fips_attestation(
         if not isinstance(predicate, list) or not predicate:
             raise ValueError("FIPS module predicate must be a non-empty array")
         modules = [
-            module for module in predicate
+            module
+            for module in predicate
             if isinstance(module, dict)
             and module.get("name") == EXPECTED_MODULE["name"]
         ]
@@ -137,7 +138,11 @@ def verify_dhi_fips_attestation(
         raise ValueError("verified attestation payload missing")
     if len(matches) != 1:
         raise ValueError("expected exactly one verified FIPS attestation for the pinned image")
-    module = next(item for item in matches[0]["predicate"] if item["name"] == EXPECTED_MODULE["name"])
+    module = next(
+        item
+        for item in matches[0]["predicate"]
+        if item["name"] == EXPECTED_MODULE["name"]
+    )
     return {
         "schema": 1,
         "verified": True,
@@ -169,7 +174,7 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
     args.receipt_output.write_text(
-        json.dumps(receipt, indent=2, sort_keys=True) + "\\n",
+        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     return 0
