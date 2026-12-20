@@ -233,6 +233,9 @@ def main() -> int:
         not isinstance(glibc_evidence, dict)
         or glibc_evidence.get("schema") != 1
         or glibc_evidence.get("catopen_not_in_runtime_elf_imports") is not True
+        or glibc_evidence.get("glibc_regex_not_in_runtime_elf_imports") is not True
+        or glibc_evidence.get("regex_api_undefined_imports") != []
+        or glibc_evidence.get("regex_api_dynamic_string_references") != []
         or not isinstance(glibc_evidence.get("rootfs_tar_sha256"), str)
         or not glibc_evidence["rootfs_tar_sha256"].startswith("sha256:")
     ):
@@ -340,6 +343,7 @@ def main() -> int:
             "runtime_user_nonroot": os.getuid() == 65532 and os.getgid() == 65532,
             "ssl_get_server_certificate_not_in_execute_path": ssl_server_cert_absent,
             "catopen_not_in_runtime_elf_imports": glibc_evidence["catopen_not_in_runtime_elf_imports"],
+            "glibc_regex_not_in_runtime_elf_imports": glibc_evidence["glibc_regex_not_in_runtime_elf_imports"],
             "lang_environment_fixed": os.environ.get("LANG") == "C.UTF-8" and os.environ.get("LC_ALL") == "C.UTF-8",
             "http_client_conflicting_content_lengths_rejected": http_patch["conflicting_content_lengths_rejected"],
         },
