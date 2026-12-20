@@ -1,4 +1,4 @@
-from scripts.glibc_catopen_reachability import has_undefined_catopen, _is_safe_member
+from scripts.glibc_catopen_reachability import (\n    _is_safe_member,\n    has_libc_soname,\n    has_undefined_catopen,\n)
 
 
 def test_detects_undefined_catopen_dynamic_symbol():
@@ -22,3 +22,11 @@ def test_rootfs_member_paths_must_not_escape():
     assert _is_safe_member("usr/lib/libc.so.6")
     assert not _is_safe_member("../etc/passwd")
     assert not _is_safe_member("/etc/passwd")
+
+def test_recognizes_libc_provider_by_soname_not_filename():
+    assert has_libc_soname(
+        " 0x000000000000000e (SONAME) Library soname: [libc.so.6]"
+    )
+    assert not has_libc_soname(
+        " 0x000000000000000e (SONAME) Library soname: [libexample.so]"
+    )
