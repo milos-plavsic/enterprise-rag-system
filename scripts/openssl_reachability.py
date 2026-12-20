@@ -115,51 +115,89 @@ def image_config(path: Path) -> dict:
     return config
 
 
+class FakeHTTPResponseSocket:
+    def __init__(self, payload: bytes) -> None:
+        self.text = payload
+        self.file = None
+
+    def sendall(self, _data: bytes) -> None:
+        pass
+
+    def makefile(self, mode: str, bufsize=None):
+        if mode not in ("r", "rb"):
+            raise http.client.UnimplementedFileMode()
+        self.file = io.BytesIO(self.text)
+        self.file.close = self.file_close
+        return self.file
+
+    def file_close(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def setsockopt(self, _level, _optname, _value) -> None:
+        pass
+
+
 def http_client_conflicting_content_lengths_rejected() -> bool:
-    class FakeSocket:
-        def __init__(self, payload: bytes) -> None:
-            self.payload = payload
-
-        def makefile(self, _mode: str):
-            return io.BytesIO(self.payload)
-
-    conflicting = (
-        b"HTTP/1.1 200 OK\r\n"
-        b"Content-Length: 6\r\n"
-        b"Content-Length: 4\r\n"
-        b"\r\nbody"
+    conflicting_headers = (
+        b"content-length: 66",
+        b"Content-length:\t\t4",
+        b"Content-Length:\t600 ",
     )
-    response = http.client.HTTPResponse(FakeSocket(conflicting), method="GET")
-    try:
-        response.begin()
-    except http.client.HTTPException as exc:
-        return str(exc) == "got conflicting Content-Length values"
-    finally:
-        response.close()
-    return False
+    for header in conflicting_headers:
+        payload = (
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Length: 6\r\n"
+            + header
+            + b"\r\n\r\nbody\r\n"
+        )
+        connection = http.client.HTTPConnection("example.com")
+        connection.sock = FakeHTTPResponseSocket(payload)
+        connection.request("GET", "/")
+        try:
+            connection.getresponse()
+        except http.client.HTTPException as exc:
+            if str(exc) == "got conflicting Content-Length values":
+                continue
+            return False
+        finally:
+            connection.close()
+        return False
+    return True
 
 
 def http_client_redundant_content_lengths_accepted() -> bool:
-    class FakeSocket:
-        def __init__(self, payload: bytes) -> None:
-            self.payload = payload
-
-        def makefile(self, _mode: str):
-            return io.BytesIO(self.payload)
-
-    identical = (
-        b"HTTP/1.1 200 OK\r\n"
-        b"Content-Length: 4\r\n"
-        b"Content-Length: 4\r\n"
-        b"\r\nbody"
+    redundant_headers = (
+        b"content-length: 6",
+        b"Content-length:\t\t6",
+        b"Content-Length:\t6 ",
+        b"Content-Length: 6,\t 6\t",
     )
-    response = http.client.HTTPResponse(FakeSocket(identical), method="GET")
-    try:
-        response.begin()
-        return response.read() == b"body"
-    finally:
-        response.close()
-
+    for header in redundant_headers:
+        payload = (
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Length: 6\r\n"
+            + header
+            + b"\r\n\r\nbody\r\n"
+        )
+        connection = http.client.HTTPConnection("example.com")
+        connection.sock = FakeHTTPResponseSocket(payload)
+        connection.request("GET", "/")
+        try:
+            with connection.getresponse() as response:
+                values = [
+                    value.strip(" \t")
+                    for value in response.getheader("content-length", "").split(",")
+                ]
+                if not values or any(value != "6" for value in values):
+                    return False
+                if response.read() != b"body\r\n":
+                    return False
+        finally:
+            connection.close()
+    return True
 
 def http_client_patch_evidence() -> dict:
     module_path = Path(http.client.__file__).resolve()
