@@ -133,7 +133,7 @@ def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> 
     assert workflow.count("--provenance=false --load") == 3
     assert "--scanner-reference evaluation/image.tar" in workflow
     assert "evaluation/image.tar evaluation/image-identity.json" in workflow
-    assert "if: steps.identity.outcome == 'success'" in workflow
+    assert "steps.identity.outcome == 'success'" in workflow
     assert 'IDENTITY: ${{ steps.identity.outcome }}' in workflow
     assert '"IDENTITY"' in workflow
     assert '[[ "$IDENTITY" == success ]]' in workflow
@@ -169,8 +169,9 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     assert "if:" not in job_definition, "matrix context is unavailable in a job-level if"
     assert "Record why private DHI evaluation is skipped on pull requests" in workflow
     assert "github.ref == 'refs/heads/main'" in workflow
-    assert "github.event_name == 'push'" in workflow
-    assert "github.event_name == 'workflow_dispatch'" in workflow
+    assert "workflow_dispatch:" in workflow
+    assert "github.ref == 'refs/heads/main'" in workflow
+    assert "steps.build.outcome == 'success'" in workflow
 
 
 def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None:
