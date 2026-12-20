@@ -75,7 +75,6 @@ jobs:
       PURGE_BUSYBOX: ${{ matrix.name != 'chainguard-dev' }}
       RAG_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
       RAG_GID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
-      DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -99,9 +98,12 @@ jobs:
         env:
           DOCKER_ORG: ${{ vars.DOCKER_ORG }}
           DOCKER_OIDC_CONNECTION_ID: ${{ vars.DOCKER_OIDC_CONNECTION_ID }}
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: python3 scripts/docker_oidc_login.py
       - name: Pull and pin both DHI bases before the five-minute token expires
         if: startsWith(matrix.name, 'docker-hardened') && github.ref == 'refs/heads/main'
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: |
           set -euo pipefail
           mkdir -p evaluation
@@ -118,6 +120,8 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Resolve candidate and record build outcome
         if: ${{ !startsWith(matrix.name, 'docker-hardened') || github.ref == 'refs/heads/main' }}
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         id: build
         continue-on-error: true
         shell: bash
@@ -151,6 +155,8 @@ jobs:
           docker save "$CANDIDATE" --output evaluation/image.tar
       - name: Remove the ephemeral DHI registry credential
         if: always() && startsWith(matrix.name, 'docker-hardened')
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: |
           docker logout dhi.io >/dev/null 2>&1 || true
           rm -rf -- "$DOCKER_CONFIG"
