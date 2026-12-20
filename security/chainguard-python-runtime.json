@@ -94,7 +94,7 @@
       "version": "2.44-r35",
       "type": "apk",
       "justification": "vulnerable_code_not_in_execute_path",
-      "evidence": "The exact runtime rootfs scan examines every ELF symbol table for undefined regcomp/regexec imports and every non-libc ELF for those function references. No imports or dynamic references are present, and uninspectable static ELFs fail the scan. The workload therefore does not call the vulnerable glibc POSIX regular-expression allocation path.",
+      "evidence": "The immutable runtime scan finds regcomp/regexec callers only in ncurses libform.so.6.6 and libformw.so.6.6. The production API and worker modules are explicitly imported before the process map is inspected; neither caller library is mapped. The complete application source is audited to exclude curses imports, ncurses/libform references, and dynamic-library loader calls. The vulnerability's glibc regex path is therefore not loaded or executed by the service process.",
       "purl_package": "glibc-2.44",
       "scanner_packages": [
         "glibc-2.44"
