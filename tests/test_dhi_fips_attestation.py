@@ -14,7 +14,7 @@ DIGEST = "a3c99646af26ca18b39cc49941dde8bd89076c8517c1934b80246f7ee992516a"
 IMAGE_REF = f"dhi.io/python:3.15.3-alpine3.24-fips@sha256:{DIGEST}"
 
 
-def verified_payload(*, digest=DIGEST, status="active", certification="CMVP #4985"):
+def verified_payload(*, digest=DIGEST, status="active", certification="CMVP #4985", sunset_date="2030-03-10"):
     statement = {
         "_type": "https://in-toto.io/Statement/v1",
         "predicateType": PREDICATE_TYPE,
@@ -32,7 +32,7 @@ def verified_payload(*, digest=DIGEST, status="active", certification="CMVP #498
                 "standard": "FIPS 140-3",
                 "certification": certification,
                 "status": status,
-                "sunsetDate": "2030-03-10",
+                "sunsetDate": sunset_date,
             }
         ],
     }
@@ -70,7 +70,7 @@ def test_rejects_wrong_digest_or_unapproved_fips_module(raw, message):
 
 
 def test_rejects_expired_module_certificate():
-    raw = verified_payload().replace(b"2030-03-10", b"2026-12-19")
+    raw = verified_payload(sunset_date="2026-12-19")
 
     with pytest.raises(ValueError, match="certification has expired"):
         verify_dhi_fips_attestation(raw, IMAGE_REF, today=date(2026, 12, 20))
