@@ -175,6 +175,9 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         or catopen.get("elf_files_scanned", 0) <= 0
         or catopen.get("catopen_undefined_imports") != []
         or catopen.get("catopen_dynamic_string_references") != []
+        or catopen.get("regex_api_undefined_imports") != []
+        or catopen.get("regex_api_dynamic_string_references") != []
+        or catopen.get("glibc_regex_not_in_runtime_elf_imports") is not True
         or catopen.get("elf_without_dynamic_section") != []
         or catopen.get("catopen_not_in_runtime_elf_imports") is not True
         or invariants.get("catopen_not_in_runtime_elf_imports") is not True
@@ -234,13 +237,13 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
             raise ValueError("not-affected disposition has an unreviewed package version")
         if item.get("package") == "glibc-2.44":
             if (
-                item.get("id") != "CVE-2026-146837"
+                item.get("id") not in {"CVE-2026-146837", "CVE-2026-145112"}
                 or item.get("version") != "2.44-r35"
                 or item.get("type") != "apk"
                 or item.get("justification") != "vulnerable_code_not_in_execute_path"
                 or item.get("scanner_packages") != ["glibc-2.44"]
             ):
-                raise ValueError("glibc not-affected disposition is not the exact catopen scope")
+                raise ValueError("glibc not-affected disposition is not an exact runtime reachability scope")
         elif item.get("version") == "2.44-r35":
             raise ValueError("glibc version cannot be used for another not-affected CVE")
         if item.get("package") in PYTHON_PACKAGE_NAMES:
@@ -364,6 +367,10 @@ def evaluate(
                 evidence["invariants"]["catopen_not_in_runtime_elf_imports"] is not True
                 or evidence["invariants"]["lang_environment_fixed"] is not True
             ):
+                unresolved.append(row)
+                continue
+        if disposition == "not_affected" and matched["id"] == "CVE-2026-145112":
+            if evidence["invariants"]["glibc_regex_not_in_runtime_elf_imports"] is not True:
                 unresolved.append(row)
                 continue
         if disposition == "fixed" and matched["id"] == "CVE-2026-147483":
