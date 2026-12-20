@@ -48,12 +48,9 @@ jobs:
             dockerfile: Dockerfile.dhi-alpine-candidate
             package_manager: apk
             python_minor: "3.12"
-          - name: docker-hardened-fips-alpine
-            base: dhi.io/python:3.15.3-alpine3.24-fips-dev@sha256:7511809dd4687c225bacb1d1f6bb5c96d4956c004f241e53a9a562dc73739c29
-            runtime_base: dhi.io/python:3.15.3-alpine3.24-fips@sha256:a3c99646af26ca18b39cc49941dde8bd89076c8517c1934b80246f7ee992516a
-            dockerfile: Dockerfile.dhi-alpine-candidate
-            package_manager: dhi-alpine
-            python_minor: "3.15"
+          # DHI FIPS variants require an organization mirror before their
+          # signatures/attestations can be retrieved and verified. Add the
+          # mirrored digest here when that image is available.
           # Public Chainguard namespace exposes latest-dev; version-specific
           # tags require an organization entitlement. Pin the observed Python
           # minor so an upstream major/minor change fails the evaluation visibly.
@@ -113,34 +110,6 @@ jobs:
           else
             echo "::notice::Docker Hardened Images credentials are not configured; testing whether this image permits anonymous pull."
           fi
-      - name: Install pinned Cosign for DHI attestation verification
-        if: matrix.name == 'docker-hardened-fips-alpine'
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-        with:
-          cosign-release: v3.1.5
-      - name: Verify pinned DHI image signature, SPDX, provenance and FIPS attestation
-        id: dhi_attestation
-        if: matrix.name == 'docker-hardened-fips-alpine'
-        run: |
-          set -euo pipefail
-          mkdir -p evaluation
-          printf '%s  %s\n' \
-            '1d02bbccf149283ae6288d96264dcad3fb23ee1911d90324a48eab28e4cb8a5f' \
-            'security/docker-dhi.pub' | sha256sum --check --status
-          cosign verify --key security/docker-dhi.pub --experimental-oci11 \
-            "$RUNTIME_BASE_TAG" > evaluation/dhi-runtime-signature-verified.json
-          cosign verify-attestation --key security/docker-dhi.pub \
-            --type https://spdx.dev/Document --output json --experimental-oci11 \
-            "$RUNTIME_BASE_TAG" > evaluation/dhi-runtime-sbom-verified.json
-          cosign verify-attestation --key security/docker-dhi.pub \
-            --type https://slsa.dev/provenance/v1 --output json --experimental-oci11 \
-            "$RUNTIME_BASE_TAG" > evaluation/dhi-runtime-provenance-verified.json
-          cosign verify-attestation --key security/docker-dhi.pub \
-            --type https://docker.com/dhi/fips/v0.1 --output json --experimental-oci11 \
-            "$RUNTIME_BASE_TAG" > evaluation/dhi-fips-attestation-verified.json
-          python3 scripts/verify_dhi_fips_attestation.py \
-            evaluation/dhi-fips-attestation-verified.json \
-            "$RUNTIME_BASE_TAG" evaluation/dhi-fips-attestation-receipt.json
       - name: Resolve candidate and record build outcome
         id: build
         continue-on-error: true
@@ -255,10 +224,9 @@ jobs:
           IDENTITY: ${{ steps.identity.outcome }}
           GATE: ${{ steps.gate.outcome }}
           SBOM: ${{ steps.sbom.outcome }}
-          DHI_ATTESTATION: ${{ steps.dhi_attestation.outcome }}
         run: |
           mkdir -p evaluation
-          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM","DHI_ATTESTATION")},indent=2))' | tee evaluation/outcomes.json
+          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
           echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
           cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -278,15 +246,8 @@ jobs:
           GATE: ${{ steps.gate.outcome }}
           SBOM: ${{ steps.sbom.outcome }}
           DHI_ATTESTATION: ${{ steps.dhi_attestation.outcome }}
-          MATRIX_NAME: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          if [[ "$MATRIX_NAME" == "docker-hardened-fips-alpine" ]]; then
-            [[ "$DHI_ATTESTATION" == "success" ]] || {
-              echo "::error::DHI signature and FIPS attestation verification incomplete."
-              exit 1
-            }
-          fi
           # A candidate that fails a runtime, deployment-smoke, or vulnerability
           # policy check is a valid negative evaluation, not a failed evidence run.
           # Keep that rejection visible in outcomes.json and the job summary.
