@@ -5,6 +5,7 @@ import ast
 import http.client
 import io
 import hashlib
+import importlib
 import importlib.metadata
 import json
 import os
@@ -94,6 +95,95 @@ def source_tree_avoids_ssl_get_server_certificate(root: Path) -> bool:
         ssl_get_server_certificate_absent(path.read_text(encoding="utf-8", errors="replace"))
         for path in files
     )
+
+EXPECTED_GLIBC_REGEX_CALLERS = {
+    ("usr/lib/libform.so.6.6", "regcomp"),
+    ("usr/lib/libform.so.6.6", "regexec"),
+    ("usr/lib/libformw.so.6.6", "regcomp"),
+    ("usr/lib/libformw.so.6.6", "regexec"),
+}
+
+APPLICATION_RUNTIME_MODULES = (
+    "app.api",
+    "rag_service",
+    "auth_oidc",
+    "document_source",
+    "reference_answer",
+    "reference_ranking",
+    "production_admin",
+    "production_runtime",
+    "production_store",
+    "disaster_recovery",
+    "pdf_transport",
+    "pdf_worker",
+    "pdf_daemon",
+)
+
+
+def validate_glibc_regex_elf_evidence(evidence: dict) -> list[str]:
+    if not isinstance(evidence, dict) or evidence.get("schema") != 1:
+        raise RuntimeError("glibc regex ELF evidence schema is invalid")
+    imports = evidence.get("regex_api_undefined_imports")
+    references = evidence.get("regex_api_dynamic_string_references")
+    if not isinstance(imports, list) or not isinstance(references, list):
+        raise RuntimeError("glibc regex ELF inventory is missing")
+    imported = {
+        (item.get("path"), item.get("symbol"))
+        for item in imports if isinstance(item, dict)
+    }
+    referenced = {
+        (item.get("path"), item.get("symbol"))
+        for item in references if isinstance(item, dict)
+    }
+    if (
+        len(imports) != len(EXPECTED_GLIBC_REGEX_CALLERS)
+        or len(references) != len(EXPECTED_GLIBC_REGEX_CALLERS)
+        or imported != EXPECTED_GLIBC_REGEX_CALLERS
+        or referenced != EXPECTED_GLIBC_REGEX_CALLERS
+        or evidence.get("glibc_regex_not_in_runtime_elf_imports") is not False
+        or evidence.get("elf_without_dynamic_section") != []
+    ):
+        raise RuntimeError("unexpected glibc regex ELF callers or incomplete inventory")
+    return sorted({path for path, _symbol in EXPECTED_GLIBC_REGEX_CALLERS})
+
+
+def source_tree_avoids_ncurses_form_loading(root: Path) -> bool:
+    files = sorted(root.rglob("*.py"))
+    if not files:
+        raise RuntimeError(f"Python source tree is empty: {root}")
+    forbidden_loader_calls = {"CDLL", "PyDLL", "LoadLibrary", "dlopen"}
+    for path in files:
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        except SyntaxError as exc:
+            raise RuntimeError(f"cannot audit dynamic library loading in {path}") from exc
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(alias.name == "curses" or alias.name.startswith("curses.") for alias in node.names):
+                    return False
+            elif isinstance(node, ast.ImportFrom):
+                if node.module == "curses" or (node.module or "").startswith("curses."):
+                    return False
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                lowered = node.value.lower()
+                if any(token in lowered for token in ("libform.so", "libformw.so", "libncurses")):
+                    return False
+            elif isinstance(node, ast.Call):
+                function = node.func
+                if isinstance(function, ast.Attribute) and function.attr in forbidden_loader_calls:
+                    return False
+                if isinstance(function, ast.Name) and function.id in forbidden_loader_calls:
+                    return False
+    return True
+
+
+def import_application_runtime_modules() -> list[str]:
+    imported = []
+    for module_name in APPLICATION_RUNTIME_MODULES:
+        importlib.import_module(module_name)
+        imported.append(module_name)
+    return imported
+
 
 def image_config(path: Path) -> dict:
     document = strict_json_loads(path.read_bytes())
@@ -229,15 +319,14 @@ def main() -> int:
 
     config = image_config(Path(sys.argv[1]))
     glibc_evidence = strict_json_loads(Path(sys.argv[2]).read_bytes())
+    regex_caller_paths = validate_glibc_regex_elf_evidence(glibc_evidence)
     if (
-        not isinstance(glibc_evidence, dict)
-        or glibc_evidence.get("schema") != 1
+        not isinstance(glibc_evidence.get("rootfs_tar_sha256"), str)
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", glibc_evidence["rootfs_tar_sha256"])
         or glibc_evidence.get("catopen_not_in_runtime_elf_imports") is not True
-        or glibc_evidence.get("glibc_regex_not_in_runtime_elf_imports") is not True
-        or glibc_evidence.get("regex_api_undefined_imports") != []
-        or glibc_evidence.get("regex_api_dynamic_string_references") != []
-        or not isinstance(glibc_evidence.get("rootfs_tar_sha256"), str)
-        or not glibc_evidence["rootfs_tar_sha256"].startswith("sha256:")
+        or glibc_evidence.get("catopen_undefined_imports") != []
+        or glibc_evidence.get("catopen_dynamic_string_references") != []
+        or glibc_evidence.get("elf_files_scanned", 0) <= 0
     ):
         raise RuntimeError("glibc catopen reachability evidence is incomplete")
     if os.getenv("LANG") != "C.UTF-8" or os.getenv("LC_ALL") != "C.UTF-8":
@@ -255,6 +344,12 @@ def main() -> int:
     if sqlite3.sqlite_version_info != (3, 55, 0):
         raise RuntimeError(f"unexpected SQLite runtime: {sqlite3.sqlite_version}")
 
+    # Import every production entry point and worker before inspecting the live
+    # process map. This tests the application load path, not just Python startup.
+    application_modules = import_application_runtime_modules()
+    if not source_tree_avoids_ncurses_form_loading(APP):
+        raise RuntimeError("application source contains an ncurses or dynamic-library loading path")
+
     # Force the interpreter's TLS, digest and SQLite modules to load their actual
     # shared-library dependencies before inspecting the process mappings.
     ssl.create_default_context()
@@ -271,6 +366,15 @@ def main() -> int:
     crypto_paths = [path for path in mapped if "libcrypto.so.4" in path]
     ssl_paths = [path for path in mapped if "libssl.so.4" in path]
     sqlite_paths = [path for path in mapped if "libsqlite3.so" in path]
+    regex_library_paths = sorted({
+        path for path in mapped
+        if Path(path).name.startswith(("libform.so", "libformw.so"))
+    })
+    if regex_library_paths:
+        raise RuntimeError(
+            "glibc regex caller library is mapped by the production application: "
+            + ", ".join(regex_library_paths)
+        )
     if not crypto_paths or not ssl_paths or not sqlite_paths:
         raise RuntimeError("expected OpenSSL 4 and SQLite shared libraries are not mapped")
 
@@ -319,6 +423,15 @@ def main() -> int:
         "runtime_lc_all": os.environ.get("LC_ALL"),
         "http_client_security_patch": http_patch,
         "glibc_catopen_evidence": glibc_evidence,
+        "glibc_regex_runtime_evidence": {
+            "scanner_callers": sorted(
+                {"path": path, "symbol": symbol}
+                for path, symbol in EXPECTED_GLIBC_REGEX_CALLERS
+            ),
+            "mapped_libraries": regex_library_paths,
+            "source_dynamic_loading_absent": True,
+            "application_modules_imported": application_modules,
+        },
         "runtime_ca_file": ca_file,
         "runtime_ca_dir": ca_dir,
         "runtime_libraries": {
@@ -343,7 +456,9 @@ def main() -> int:
             "runtime_user_nonroot": os.getuid() == 65532 and os.getgid() == 65532,
             "ssl_get_server_certificate_not_in_execute_path": ssl_server_cert_absent,
             "catopen_not_in_runtime_elf_imports": glibc_evidence["catopen_not_in_runtime_elf_imports"],
-            "glibc_regex_not_in_runtime_elf_imports": glibc_evidence["glibc_regex_not_in_runtime_elf_imports"],
+            "glibc_regex_api_not_loaded_by_application": (
+                not regex_library_paths and source_tree_avoids_ncurses_form_loading(APP)
+            ),
             "lang_environment_fixed": os.environ.get("LANG") == "C.UTF-8" and os.environ.get("LC_ALL") == "C.UTF-8",
             "http_client_conflicting_content_lengths_rejected": http_patch["conflicting_content_lengths_rejected"],
         },
