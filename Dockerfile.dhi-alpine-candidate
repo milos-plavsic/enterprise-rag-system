@@ -22,17 +22,17 @@ COPY identity_policy.py disaster_recovery.py document_source.py reference_rankin
 # the same DHI base digest and is independently checked by the workflow.
 RUN python3 -c "from pathlib import Path; records=Path('/lib/apk/db/installed').read_text().strip().split('\\n\\n'); record=next(r for r in records if 'P:sqlite-libs' in r.splitlines()); version=next(line[2:] for line in record.splitlines() if line.startswith('V:')); numbers=tuple(map(int,version.split('-r',1)[0].split('.'))); assert numbers >= (3,54,1), version; assert not any('P:sqlite' in r.splitlines() for r in records), 'SQLite CLI package unexpectedly installed'"
 
-RUN install -d -o 10001 -g 10001 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
+RUN install -d -o 65532 -g 65532 -m 0700 /runtime/var/lib/rag /runtime/run/rag-parser
 
 FROM ${RUNTIME_BASE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production \
     VIRTUAL_ENV=/opt/venv PATH="/opt/venv/bin:${PATH}"
 WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
-COPY --from=build --chown=10001:10001 /app /app
-COPY --from=build --chown=10001:10001 /runtime/var/lib/rag /var/lib/rag
-COPY --from=build --chown=10001:10001 /runtime/run/rag-parser /run/rag-parser
-USER 10001:10001
+COPY --from=build --chown=65532:65532 /app /app
+COPY --from=build --chown=65532:65532 /runtime/var/lib/rag /var/lib/rag
+COPY --from=build --chown=65532:65532 /runtime/run/rag-parser /run/rag-parser
+USER 65532:65532
 EXPOSE 8000
 ENTRYPOINT []
 CMD ["python3","-m","uvicorn","app.api:app","--host","0.0.0.0","--port","8000","--workers","1","--http","h11","--lifespan","on","--no-proxy-headers","--no-access-log","--limit-concurrency","32","--timeout-keep-alive","5","--timeout-graceful-shutdown","20"]
