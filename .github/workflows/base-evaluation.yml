@@ -245,9 +245,10 @@ jobs:
           IDENTITY: ${{ steps.identity.outcome }}
           GATE: ${{ steps.gate.outcome }}
           SBOM: ${{ steps.sbom.outcome }}
+          DHI_ATTESTATION: ${{ steps.dhi_attestation.outcome }}
         run: |
           mkdir -p evaluation
-          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
+          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM","DHI_ATTESTATION")},indent=2))' | tee evaluation/outcomes.json
           echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
           cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
