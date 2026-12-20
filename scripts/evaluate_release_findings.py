@@ -138,7 +138,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         "system_openssl_mapped", "ca_trust_available", "no_shell",
         "no_package_manager", "no_busybox", "no_pip", "no_setuptools",
         "runtime_user_nonroot", "ssl_get_server_certificate_not_in_execute_path",
-        "catopen_not_in_runtime_elf_imports", "glibc_regex_not_in_runtime_elf_imports", "lang_environment_fixed",
+        "catopen_not_in_runtime_elf_imports", "glibc_regex_api_not_loaded_by_application", "lang_environment_fixed",
         "http_client_conflicting_content_lengths_rejected",
     }
     if not isinstance(invariants, dict) or any(invariants.get(name) is not True for name in required_invariants):
@@ -167,6 +167,19 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     ):
         raise ValueError("CVE-2026-147483 runtime patch evidence is missing or invalid")
     catopen = evidence.get("glibc_catopen_evidence")
+    expected_regex_callers = [
+        {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
+        {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
+        {"path": "usr/lib/libform.so.6.6", "symbol": "regexec"},
+        {"path": "usr/lib/libformw.so.6.6", "symbol": "regexec"},
+    ]
+    regex_runtime = evidence.get("glibc_regex_runtime_evidence")
+    expected_application_modules = [
+        "app.api", "rag_service", "auth_oidc", "document_source",
+        "reference_answer", "reference_ranking", "production_admin",
+        "production_runtime", "production_store", "disaster_recovery",
+        "pdf_transport", "pdf_worker", "pdf_daemon",
+    ]
     if (
         not isinstance(catopen, dict)
         or catopen.get("schema") != 1
@@ -175,15 +188,21 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         or catopen.get("elf_files_scanned", 0) <= 0
         or catopen.get("catopen_undefined_imports") != []
         or catopen.get("catopen_dynamic_string_references") != []
-        or catopen.get("regex_api_undefined_imports") != []
-        or catopen.get("regex_api_dynamic_string_references") != []
-        or catopen.get("glibc_regex_not_in_runtime_elf_imports") is not True
+        or catopen.get("regex_api_undefined_imports") != expected_regex_callers
+        or catopen.get("regex_api_dynamic_string_references") != expected_regex_callers
+        or catopen.get("glibc_regex_not_in_runtime_elf_imports") is not False
         or catopen.get("elf_without_dynamic_section") != []
         or catopen.get("catopen_not_in_runtime_elf_imports") is not True
+        or not isinstance(regex_runtime, dict)
+        or regex_runtime.get("scanner_callers") != expected_regex_callers
+        or regex_runtime.get("mapped_libraries") != []
+        or regex_runtime.get("source_dynamic_loading_absent") is not True
+        or regex_runtime.get("application_modules_imported") != expected_application_modules
         or invariants.get("catopen_not_in_runtime_elf_imports") is not True
+        or invariants.get("glibc_regex_api_not_loaded_by_application") is not True
         or invariants.get("lang_environment_fixed") is not True
     ):
-        raise ValueError("CVE-2026-146837 runtime reachability evidence is missing or invalid")
+        raise ValueError("CVE-2026-146837/145112 runtime reachability evidence is missing or invalid")
     if evidence.get("stdlib_security_paths", {}).get("ssl_get_server_certificate_absent") is not True:
         raise ValueError("application source does not prove the ssl.get_server_certificate path absent")
     source_digest = evidence.get("source_tree_sha256")
