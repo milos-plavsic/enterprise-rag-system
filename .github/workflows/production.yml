@@ -228,6 +228,7 @@ jobs:
             rag-build-metadata.json
             rag-scan-comparison.json
             rag-openssl-evidence.json
+            rag-glibc-catopen-evidence.json
             rag.spdx.json
             security/chainguard-python-runtime.json
             rag-release-decisions.json
