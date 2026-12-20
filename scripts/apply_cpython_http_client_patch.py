@@ -45,7 +45,7 @@ NEW_BLOCK = """        # do we have a Content-Length?
 
 def git_blob_sha1(raw: bytes) -> str:
     header = f"blob {len(raw)}\0".encode("ascii")
-    return hashlib.sha1(header + raw).hexdigest()
+    return hashlib.sha1(header + raw, usedforsecurity=False).hexdigest()
 
 
 def patch_source(raw: bytes, *, require_pinned_source: bool = True) -> bytes:
