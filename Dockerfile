@@ -17,8 +17,7 @@ COPY identity_policy.py disaster_recovery.py document_source.py reference_rankin
 COPY scripts/apply_cpython_http_client_patch.py ./scripts/apply_cpython_http_client_patch.py
 RUN mkdir -p /opt/stdlib-patches/http \
     && cp -a "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')/http/." /opt/stdlib-patches/http/ \
-    && find /opt/stdlib-patches/http -type d -name __pycache__ -prune -exec rm -rf {} + \
-    && find /opt/stdlib-patches/http -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete \
+    && python -c 'from pathlib import Path; import shutil; root=Path("/opt/stdlib-patches/http"); caches=sorted(root.rglob("__pycache__"), key=lambda p: len(p.parts), reverse=True); [shutil.rmtree(p) for p in caches]; [p.unlink() for suffix in ("*.pyc", "*.pyo") for p in root.rglob(suffix)]' \
     && python scripts/apply_cpython_http_client_patch.py \
        /opt/stdlib-patches/http/client.py /opt/stdlib-patches/http/client.py \
     && PYTHONPATH=/opt/stdlib-patches python -B -c 'import http.client, pathlib; module=pathlib.Path(http.client.__file__).resolve(); code=http.client.HTTPResponse.begin.__code__; assert module == pathlib.Path("/opt/stdlib-patches/http/client.py").resolve(), module; assert "get_all" in code.co_names and "split" in code.co_names, code.co_names; assert "lengths_csv" in module.read_text(encoding="utf-8"); assert not list(module.parent.rglob("*.pyc"))'

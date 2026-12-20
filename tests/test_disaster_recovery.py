@@ -186,12 +186,15 @@ def test_recovery_authority_rejects_duplicate_nested_history_keys(tmp_path):
 
 def test_catalog_operation_lock_excludes_a_concurrent_process(tmp_path):
     database = tmp_path / "catalog.sqlite3"
-    code = (
-        "import sys, time; from pathlib import Path; "
-        "from production_runtime import catalog_operation_lock; "
-        "with catalog_operation_lock(Path(sys.argv[1])): "
-        " print('LOCKED', flush=True); time.sleep(1.0)"
-    )
+    code = "\n".join((
+        "import sys",
+        "import time",
+        "from pathlib import Path",
+        "from production_runtime import catalog_operation_lock",
+        "with catalog_operation_lock(Path(sys.argv[1])):",
+        "    print('LOCKED', flush=True)",
+        "    time.sleep(1.0)",
+    ))
     child = subprocess.Popen(
         [sys.executable, "-c", code, str(database)],
         stdout=subprocess.PIPE,

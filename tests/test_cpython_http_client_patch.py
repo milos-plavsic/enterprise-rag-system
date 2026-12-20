@@ -43,8 +43,8 @@ def test_production_image_discards_stale_stdlib_bytecode_and_checks_loaded_patch
 
     dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
 
-    assert "find /opt/stdlib-patches/http -type d -name __pycache__" in dockerfile
-    assert "-name '*.pyc'" in dockerfile
+    assert 'root.rglob("__pycache__")' in dockerfile
+    assert 'for suffix in ("*.pyc", "*.pyo")' in dockerfile
     assert "python -B -c" in dockerfile
     assert '"/opt/stdlib-patches/http/client.py"' in dockerfile
     assert '"get_all" in code.co_names' in dockerfile
