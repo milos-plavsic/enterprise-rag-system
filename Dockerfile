@@ -14,6 +14,11 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r
 
 COPY app/ app/
 COPY identity_policy.py disaster_recovery.py document_source.py reference_ranking.py reference_answer.py auth_oidc.py pdf_worker.py pdf_transport.py pdf_daemon.py production_admin.py production_store.py production_runtime.py query_intent.py rag_service.py strict_json.py ./
+COPY scripts/apply_cpython_http_client_patch.py ./scripts/apply_cpython_http_client_patch.py
+RUN mkdir -p /opt/stdlib-patches/http \
+    && cp -a "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')/http/." /opt/stdlib-patches/http/ \
+    && python scripts/apply_cpython_http_client_patch.py \
+       /opt/stdlib-patches/http/client.py /opt/stdlib-patches/http/client.py
 RUN mkdir -p /var/lib/rag /run/rag-parser \
     && chmod 0700 /var/lib/rag /run/rag-parser \
     && chown -R 65532:65532 /opt/venv /app /var/lib/rag /run/rag-parser
@@ -22,8 +27,10 @@ FROM cgr.dev/chainguard/python:latest@sha256:dd08a27c51a87d7a29f8c77c7795828a97f
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production
 ENV VIRTUAL_ENV=/opt/venv
 ENV PATH="/opt/venv/bin:/usr/bin:/bin"
+ENV PYTHONPATH=/opt/stdlib-patches LANG=C.UTF-8 LC_ALL=C.UTF-8
 WORKDIR /app
 COPY --from=build --chown=65532:65532 /opt/venv /opt/venv
+COPY --from=build --chown=65532:65532 /opt/stdlib-patches /opt/stdlib-patches
 COPY --from=build --chown=65532:65532 /app /app
 COPY --from=build --chown=65532:65532 /var/lib/rag /var/lib/rag
 COPY --from=build --chown=65532:65532 /run/rag-parser /run/rag-parser
