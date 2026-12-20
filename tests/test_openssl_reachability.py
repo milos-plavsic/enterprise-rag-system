@@ -81,6 +81,60 @@ def test_image_config_requires_one_image_and_a_config_object(tmp_path):
     with pytest.raises(RuntimeError, match="Docker image config missing"):
         reachability.image_config(path)
 
+def test_glibc_regex_elf_inventory_accepts_only_the_reviewed_ncurses_callers():
+    evidence = {
+        "schema": 1,
+        "regex_api_undefined_imports": [
+            {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
+            {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
+            {"path": "usr/lib/libform.so.6.6", "symbol": "regexec"},
+            {"path": "usr/lib/libformw.so.6.6", "symbol": "regexec"},
+        ],
+        "regex_api_dynamic_string_references": [
+            {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
+            {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
+            {"path": "usr/lib/libform.so.6.6", "symbol": "regexec"},
+            {"path": "usr/lib/libformw.so.6.6", "symbol": "regexec"},
+        ],
+        "glibc_regex_not_in_runtime_elf_imports": False,
+        "elf_without_dynamic_section": [],
+    }
+    assert reachability.validate_glibc_regex_elf_evidence(evidence) == [
+        "usr/lib/libform.so.6.6", "usr/lib/libformw.so.6.6"
+    ]
+
+
+def test_glibc_regex_elf_inventory_rejects_unexpected_callers():
+    evidence = {
+        "schema": 1,
+        "regex_api_undefined_imports": [
+            {"path": "usr/lib/libunexpected.so", "symbol": "regcomp"}
+        ],
+        "regex_api_dynamic_string_references": [
+            {"path": "usr/lib/libunexpected.so", "symbol": "regcomp"}
+        ],
+        "glibc_regex_not_in_runtime_elf_imports": False,
+        "elf_without_dynamic_section": [],
+    }
+    with pytest.raises(RuntimeError, match="unexpected glibc regex ELF callers"):
+        reachability.validate_glibc_regex_elf_evidence(evidence)
+
+
+def test_ncurses_loader_audit_rejects_curses_and_dynamic_library_calls(tmp_path):
+    source = tmp_path / "service.py"
+    source.write_text("import curses\\n")
+    assert not reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
+    source.write_text('import ctypes\\nctypes.CDLL("libform.so.6")\\n')
+    assert not reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
+    source.write_text("def safe():\\n    return 1\\n")
+    assert reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
+
+
+def test_ncurses_loader_audit_fails_closed_for_empty_source_tree(tmp_path):
+    with pytest.raises(RuntimeError, match="Python source tree is empty"):
+        reachability.source_tree_avoids_ncurses_form_loading(tmp_path)
+
+
 def test_image_config_rejects_unpinned_process_locale(tmp_path):
     path = tmp_path / "inspect.json"
     path.write_text(json.dumps([{"Config": {
