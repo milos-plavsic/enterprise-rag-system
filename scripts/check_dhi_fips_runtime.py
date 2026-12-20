@@ -18,13 +18,13 @@ assert sys.version_info[:3] == (3, 15, 3), sys.version
 
 hashlib_md5_disabled = False
 try:
-    hashlib.md5(b"FIPS-runtime-check")
+    hashlib.md5(b"FIPS-runtime-check")  # nosec B324: intentional FIPS negative test; must be rejected
 except ValueError:
     hashlib_md5_disabled = True
 
 cryptography_md5_disabled = False
 try:
-    digest = hashes.Hash(hashes.MD5())
+    digest = hashes.Hash(hashes.MD5())  # nosec B303: intentional FIPS negative test; must be rejected
     digest.update(b"FIPS-runtime-check")
     digest.finalize()
 except UnsupportedAlgorithm:
