@@ -117,6 +117,8 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         "openssl-4.0-libssl": "4.0.4-r4",
         "sqlite-libs": "3.55.0-r0",
         "ca-certificates-bundle": "20261118-r0",
+        "glibc-2.44": "2.44-r35",
+        "glibc-2.44-locale-posix": "2.44-r35",
     }
     if policy.get("runtime_packages") != expected_runtime_packages:
         raise ValueError("runtime package policy differs from the reviewed SBOM package set")
@@ -136,6 +138,8 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         "system_openssl_mapped", "ca_trust_available", "no_shell",
         "no_package_manager", "no_busybox", "no_pip", "no_setuptools",
         "runtime_user_nonroot", "ssl_get_server_certificate_not_in_execute_path",
+        "catopen_not_in_runtime_elf_imports", "lang_environment_fixed",
+        "http_client_conflicting_content_lengths_rejected",
     }
     if not isinstance(invariants, dict) or any(invariants.get(name) is not True for name in required_invariants):
         raise ValueError("runtime hardening invariants are incomplete")
@@ -147,6 +151,35 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         raise ValueError("runtime SQLite version differs from the reviewed runtime")
     if evidence.get("runtime_uid") != 65532 or evidence.get("runtime_gid") != 65532:
         raise ValueError("runtime user differs from the Chainguard nonroot identity")
+
+    if evidence.get("runtime_lang") != "C.UTF-8" or evidence.get("runtime_lc_all") != "C.UTF-8":
+        raise ValueError("runtime LANG and LC_ALL must be pinned to C.UTF-8")
+    http_patch = evidence.get("http_client_security_patch")
+    if (
+        not isinstance(http_patch, dict)
+        or http_patch.get("upstream_commit") != "04a2d78c194449a288525b58f071756d183ac625"
+        or http_patch.get("module_path") != "/opt/stdlib-patches/http/client.py"
+        or not isinstance(http_patch.get("module_sha256"), str)
+        or not DIGEST.fullmatch(http_patch["module_sha256"])
+        or http_patch.get("conflicting_content_lengths_rejected") is not True
+        or http_patch.get("identical_content_lengths_accepted") is not True
+        or invariants.get("http_client_conflicting_content_lengths_rejected") is not True
+    ):
+        raise ValueError("CVE-2026-147483 runtime patch evidence is missing or invalid")
+    catopen = evidence.get("glibc_catopen_evidence")
+    if (
+        not isinstance(catopen, dict)
+        or catopen.get("schema") != 1
+        or not isinstance(catopen.get("rootfs_tar_sha256"), str)
+        or not DIGEST.fullmatch(catopen["rootfs_tar_sha256"])
+        or catopen.get("elf_files_scanned", 0) <= 0
+        or catopen.get("catopen_undefined_imports") != []
+        or catopen.get("catopen_dynamic_string_references") != []
+        or catopen.get("catopen_not_in_runtime_elf_imports") is not True
+        or invariants.get("catopen_not_in_runtime_elf_imports") is not True
+        or invariants.get("lang_environment_fixed") is not True
+    ):
+        raise ValueError("CVE-2026-146837 runtime reachability evidence is missing or invalid")
     if evidence.get("stdlib_security_paths", {}).get("ssl_get_server_certificate_absent") is not True:
         raise ValueError("application source does not prove the ssl.get_server_certificate path absent")
     source_digest = evidence.get("source_tree_sha256")
@@ -170,7 +203,13 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
             raise ValueError("Python scanner package aliases are not exact runtime components")
         if not isinstance(item.get("id"), str) or not re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,}", item["id"]):
             raise ValueError("invalid Python fixed-CVE identifier")
-        if not isinstance(item.get("reviewed_against"), str) or "docs.python.org/3.15/" not in item["reviewed_against"]:
+        if item["id"] == "CVE-2026-147483":
+            expected_patch = "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625"
+            if item.get("reviewed_against") != expected_patch or item.get("upstream_patch_commit") != "04a2d78c194449a288525b58f071756d183ac625":
+                raise ValueError("HTTP response-splitting fix is not bound to the exact upstream CPython commit")
+            if evidence["invariants"].get("http_client_conflicting_content_lengths_rejected") is not True:
+                raise ValueError("HTTP response-splitting runtime patch was not verified")
+        elif not isinstance(item.get("reviewed_against"), str) or "docs.python.org/3.15/" not in item["reviewed_against"]:
             raise ValueError("Python fix lacks official 3.15 release evidence")
         if item["id"] in fixed_ids:
             raise ValueError("duplicate Python fixed-CVE entry")
@@ -190,8 +229,19 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
             raise ValueError("unsupported not-affected justification")
         if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
             raise ValueError("not-affected disposition lacks evidence")
-        if item.get("version") not in {"3.15.3_git20261211-r0", "3.55.0-r0"}:
+        if item.get("version") not in {"3.15.3_git20261211-r0", "3.55.0-r0", "2.44-r35"}:
             raise ValueError("not-affected disposition has an unreviewed package version")
+        if item.get("package") == "glibc-2.44":
+            if (
+                item.get("id") != "CVE-2026-146837"
+                or item.get("version") != "2.44-r35"
+                or item.get("type") != "apk"
+                or item.get("justification") != "vulnerable_code_not_in_execute_path"
+                or item.get("scanner_packages") != ["glibc-2.44"]
+            ):
+                raise ValueError("glibc not-affected disposition is not the exact catopen scope")
+        elif item.get("version") == "2.44-r35":
+            raise ValueError("glibc version cannot be used for another not-affected CVE")
         if item.get("package") in PYTHON_PACKAGE_NAMES:
             scanner_packages = item.get("scanner_packages", [item["package"]])
             if not isinstance(scanner_packages, list) or not scanner_packages or not set(scanner_packages).issubset(PYTHON_PACKAGE_NAMES):
@@ -306,6 +356,17 @@ def evaluate(
                 continue
         if disposition == "not_affected" and matched["id"] == "CVE-2026-119586":
             if evidence["invariants"]["sqlite_cli_absent"] is not True:
+                unresolved.append(row)
+                continue
+        if disposition == "not_affected" and matched["id"] == "CVE-2026-146837":
+            if (
+                evidence["invariants"]["catopen_not_in_runtime_elf_imports"] is not True
+                or evidence["invariants"]["lang_environment_fixed"] is not True
+            ):
+                unresolved.append(row)
+                continue
+        if disposition == "fixed" and matched["id"] == "CVE-2026-147483":
+            if evidence["invariants"]["http_client_conflicting_content_lengths_rejected"] is not True:
                 unresolved.append(row)
                 continue
         resolved.append({
