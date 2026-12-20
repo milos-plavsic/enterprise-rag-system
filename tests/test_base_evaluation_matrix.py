@@ -12,10 +12,12 @@ POLICY = ROOT / "security" / "main-branch-protection.json"
 
 EXPECTED_PACKAGE_MANAGERS = {
     "alpine-current": "apk",
+    "python-alpine-3.25": "apk",
     "debian-bookworm": "dpkg",
     "debian-trixie": "dpkg",
     "docker-hardened-dev": "dpkg",
     "docker-hardened-alpine": "apk",
+    "docker-hardened-fips-alpine": "dhi-alpine",
     "chainguard-dev": "apk",
 }
 
@@ -28,7 +30,7 @@ def _matrix_candidates(workflow: str) -> dict[str, str]:
     )
     candidates: dict[str, str] = {}
     for name, block in entries:
-        match = re.search(r"(?m)^\s{12}package_manager: (apk|dpkg)\s*$", block)
+        match = re.search(r"(?m)^\s{12}package_manager: (apk|dpkg|dhi-alpine)\s*$", block)
         assert match is not None, f"{name} must declare its package_manager explicitly"
         candidates[name] = match.group(1)
     return candidates
@@ -56,7 +58,7 @@ def test_runtime_probe_dispatches_only_on_explicit_package_manager() -> None:
     )
 
 
-def test_all_six_matrix_candidates_are_required_by_branch_protection() -> None:
+def test_all_eight_matrix_candidates_are_required_by_branch_protection() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
     candidates = _matrix_candidates(workflow)
@@ -87,6 +89,34 @@ def test_dpkg_probe_uses_standard_status_database_for_all_debian_candidates() ->
     assert 'status.d/libsqlite3-0' not in runtime_step
     assert 'line.startswith("Version:")' not in runtime_step
     assert 'line.startswith("Status:")' not in runtime_step
+
+
+def test_generic_candidate_build_dispatches_package_manager_and_runtime_uid() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    dockerfile = (ROOT / "Dockerfile.candidate").read_text(encoding="utf-8")
+
+    assert 'PACKAGE_MANAGER: ${{ matrix.package_manager }}' in workflow
+    assert "RUNTIME_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}" in workflow
+    assert '--build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER"' in workflow
+    assert '--build-arg "RUNTIME_UID=$RUNTIME_UID"' in workflow
+    assert 'RAG_UID: ${{ matrix.package_manager' in workflow
+    assert 'RAG_GID: ${{ matrix.package_manager' in workflow
+    assert 'elif [ "$PACKAGE_MANAGER" = "dpkg" ]; then' in dockerfile
+    assert 'apk update && apk upgrade --no-cache' in dockerfile
+    assert 'apt-get update && apt-get -y upgrade --no-install-recommends' in dockerfile
+    assert 'USER ${RUNTIME_UID}:${RUNTIME_UID}' in dockerfile
+
+
+def test_apk_candidates_have_a_runtime_probe() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    runtime_step = workflow.split("id: runtime", 1)[1].split(
+        "- name: Exercise identical deployment smoke", 1
+    )[0]
+
+    assert re.search(r"(?m)^\\s+apk\\)", runtime_step)
+    assert 'Path("/lib/apk/db/installed")' in runtime_step
+    assert 'sqlite3.sqlite_version_info >= (3,54,1)' in runtime_step
+    assert 'os.getuid()==os.getgid()==65532' in runtime_step
 
 
 def test_candidate_scan_is_bound_to_saved_image_archive_before_policy_gate() -> None:
