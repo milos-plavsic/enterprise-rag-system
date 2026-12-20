@@ -31,6 +31,14 @@ def _is_safe_member(name: str) -> bool:
     return not path.is_absolute() and all(part not in ("", ".", "..") for part in path.parts)
 
 
+def has_libc_soname(readelf_dynamic_output: str) -> bool:
+    """Identify the actual libc provider by ELF SONAME, not a mutable filename."""
+    return re.search(
+        r"\\(SONAME\\).*Library soname: \\[libc\\.so\\.6\\]",
+        readelf_dynamic_output,
+    ) is not None
+
+
 def scan_rootfs_tar(path: Path) -> dict:
     readelf = shutil.which("readelf")
     if readelf is None:
@@ -67,11 +75,6 @@ def scan_rootfs_tar(path: Path) -> dict:
             if len(raw) != member.size:
                 raise RuntimeError(f"truncated runtime ELF member: {member.name}")
             elf_count += 1
-            if b"catopen" in raw and PurePosixPath(member.name).name not in {
-                "libc.so.6", "libc.so"
-            }:
-                dynamic_string_refs.append(member.name)
-
             target = Path(temporary) / f"elf-{elf_count}"
             target.write_bytes(raw)
             symbols = subprocess.run(
@@ -101,6 +104,8 @@ def scan_rootfs_tar(path: Path) -> dict:
                 )
             if "There is no dynamic section" in dynamic.stdout + dynamic.stderr:
                 elf_without_dynamic_section.append(member.name)
+            elif b"catopen" in raw and not has_libc_soname(dynamic.stdout):
+                dynamic_string_refs.append(member.name)
 
     return {
         "schema": 1,
