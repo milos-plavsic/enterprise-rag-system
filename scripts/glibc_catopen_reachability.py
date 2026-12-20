@@ -48,16 +48,23 @@ def scan_rootfs_tar(path: Path) -> dict:
         prefix="rag-glibc-catopen-"
     ) as temporary:
         for member in archive:
-            if not member.isfile() or not _is_safe_member(member.name):
+            if not member.isfile():
                 continue
-            if member.size < 4 or member.size > 128 * 1024 * 1024:
+            if not _is_safe_member(member.name):
+                raise RuntimeError(f"unsafe runtime rootfs path: {member.name!r}")
+            if member.size < 4:
                 continue
             extracted = archive.extractfile(member)
             if extracted is None:
+                raise RuntimeError(f"cannot read runtime rootfs member: {member.name}")
+            header = extracted.read(4)
+            if header != ELF_MAGIC:
                 continue
-            raw = extracted.read()
-            if not raw.startswith(ELF_MAGIC):
-                continue
+            if member.size > 128 * 1024 * 1024:
+                raise RuntimeError(f"runtime ELF exceeds scan size limit: {member.name}")
+            raw = header + extracted.read()
+            if len(raw) != member.size:
+                raise RuntimeError(f"truncated runtime ELF member: {member.name}")
             elf_count += 1
             if b"catopen" in raw and PurePosixPath(member.name).name not in {
                 "libc.so.6", "libc.so"
