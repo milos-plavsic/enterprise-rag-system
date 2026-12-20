@@ -124,10 +124,10 @@ def http_client_conflicting_content_lengths_rejected() -> bool:
             return io.BytesIO(self.payload)
 
     conflicting = (
-        b"HTTP/1.1 200 OK\\r\\n"
-        b"Content-Length: 6\\r\\n"
-        b"Content-Length: 4\\r\\n"
-        b"\\r\\nbody"
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Length: 6\r\n"
+        b"Content-Length: 4\r\n"
+        b"\r\nbody"
     )
     response = http.client.HTTPResponse(FakeSocket(conflicting), method="GET")
     try:
@@ -148,10 +148,10 @@ def http_client_redundant_content_lengths_accepted() -> bool:
             return io.BytesIO(self.payload)
 
     identical = (
-        b"HTTP/1.1 200 OK\\r\\n"
-        b"Content-Length: 4\\r\\n"
-        b"Content-Length: 4\\r\\n"
-        b"\\r\\nbody"
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Length: 4\r\n"
+        b"Content-Length: 4\r\n"
+        b"\r\nbody"
     )
     response = http.client.HTTPResponse(FakeSocket(identical), method="GET")
     try:
