@@ -278,7 +278,8 @@ def http_client_redundant_content_lengths_accepted() -> bool:
         connection.request("GET", "/")
         try:
             with connection.getresponse() as response:
-                expected = f"6, {header[16:].decode('ascii').lstrip(' \t')}"
+                normalized = header[16:].decode("ascii").lstrip(" \t")
+                expected = f"6, {normalized}"
                 if response.getheader("content-length") != expected:
                     return False
                 if response.read() != b"body\r\n":
