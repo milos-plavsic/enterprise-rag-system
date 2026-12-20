@@ -13,17 +13,25 @@ from pathlib import Path, PurePosixPath
 
 ELF_MAGIC = b"\x7fELF"
 CATOPEN_NAME = re.compile(r"^catopen(?:@|$)")
+REGEX_API_NAMES = ("regcomp", "regexec")
 
 
-def has_undefined_catopen(readelf_output: str) -> bool:
+def undefined_symbol_names(readelf_output: str) -> set[str]:
+    names: set[str] = set()
     for line in readelf_output.splitlines():
         fields = line.split()
         if "UND" not in fields:
             continue
         index = fields.index("UND")
-        if any(CATOPEN_NAME.match(field) for field in fields[index + 1:]):
-            return True
-    return False
+        for field in fields[index + 1:]:
+            name = field.split("@", 1)[0]
+            if name in {"catopen", *REGEX_API_NAMES}:
+                names.add(name)
+    return names
+
+
+def has_undefined_catopen(readelf_output: str) -> bool:
+    return "catopen" in undefined_symbol_names(readelf_output)
 
 
 def _is_safe_member(name: str) -> bool:
@@ -52,6 +60,8 @@ def scan_rootfs_tar(path: Path) -> dict:
     elf_count = 0
     imports: list[dict] = []
     dynamic_string_refs: list[str] = []
+    regex_api_imports: list[dict] = []
+    regex_api_dynamic_string_refs: list[dict] = []
     elf_without_dynamic_section: list[str] = []
     with tarfile.open(path, mode="r:*") as archive, tempfile.TemporaryDirectory(
         prefix="rag-glibc-catopen-"
@@ -88,8 +98,12 @@ def scan_rootfs_tar(path: Path) -> dict:
                     f"readelf symbol scan failed for runtime ELF member {member.name}: "
                     f"{symbols.stderr.strip()}"
                 )
-            if has_undefined_catopen(symbols.stdout):
+            undefined_names = undefined_symbol_names(symbols.stdout)
+            if "catopen" in undefined_names:
                 imports.append({"path": member.name, "kind": "undefined-symbol"})
+            for symbol in REGEX_API_NAMES:
+                if symbol in undefined_names:
+                    regex_api_imports.append({"path": member.name, "symbol": symbol})
 
             dynamic = subprocess.run(
                 [readelf, "--wide", "--dynamic", str(target)],
@@ -104,8 +118,14 @@ def scan_rootfs_tar(path: Path) -> dict:
                 )
             if "There is no dynamic section" in dynamic.stdout + dynamic.stderr:
                 elf_without_dynamic_section.append(member.name)
-            elif b"catopen" in raw and not has_libc_soname(dynamic.stdout):
-                dynamic_string_refs.append(member.name)
+            elif not has_libc_soname(dynamic.stdout):
+                if b"catopen" in raw:
+                    dynamic_string_refs.append(member.name)
+                for symbol in REGEX_API_NAMES:
+                    if symbol.encode("ascii") in raw:
+                        regex_api_dynamic_string_refs.append(
+                            {"path": member.name, "symbol": symbol}
+                        )
 
     return {
         "schema": 1,
@@ -113,9 +133,21 @@ def scan_rootfs_tar(path: Path) -> dict:
         "elf_files_scanned": elf_count,
         "catopen_undefined_imports": imports,
         "catopen_dynamic_string_references": sorted(set(dynamic_string_refs)),
+        "regex_api_undefined_imports": sorted(
+            regex_api_imports, key=lambda item: (item["symbol"], item["path"])
+        ),
+        "regex_api_dynamic_string_references": sorted(
+            regex_api_dynamic_string_refs,
+            key=lambda item: (item["symbol"], item["path"]),
+        ),
         "elf_without_dynamic_section": sorted(elf_without_dynamic_section),
         "catopen_not_in_runtime_elf_imports": (
             not imports and not dynamic_string_refs and not elf_without_dynamic_section
+        ),
+        "glibc_regex_not_in_runtime_elf_imports": (
+            not regex_api_imports
+            and not regex_api_dynamic_string_refs
+            and not elf_without_dynamic_section
         ),
     }
 
