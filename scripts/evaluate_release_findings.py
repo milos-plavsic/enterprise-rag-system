@@ -138,7 +138,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         "system_openssl_mapped", "ca_trust_available", "no_shell",
         "no_package_manager", "no_busybox", "no_pip", "no_setuptools",
         "runtime_user_nonroot", "ssl_get_server_certificate_not_in_execute_path",
-        "catopen_not_in_runtime_elf_imports", "lang_environment_fixed",
+        "catopen_not_in_runtime_elf_imports", "glibc_regex_not_in_runtime_elf_imports", "lang_environment_fixed",
         "http_client_conflicting_content_lengths_rejected",
     }
     if not isinstance(invariants, dict) or any(invariants.get(name) is not True for name in required_invariants):
