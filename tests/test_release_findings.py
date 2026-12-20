@@ -60,7 +60,7 @@ def evidence():
             "runtime_user_nonroot": True,
             "ssl_get_server_certificate_not_in_execute_path": True,
             "catopen_not_in_runtime_elf_imports": True,
-            "glibc_regex_not_in_runtime_elf_imports": True,
+            "glibc_regex_api_not_loaded_by_application": True,
             "lang_environment_fixed": True,
             "http_client_conflicting_content_lengths_rejected": True,
         },
@@ -79,11 +79,37 @@ def evidence():
             "elf_files_scanned": 17,
             "catopen_undefined_imports": [],
             "catopen_dynamic_string_references": [],
-            "regex_api_undefined_imports": [],
-            "regex_api_dynamic_string_references": [],
+            "regex_api_undefined_imports": [
+                {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
+                {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
+                {"path": "usr/lib/libform.so.6.6", "symbol": "regexec"},
+                {"path": "usr/lib/libformw.so.6.6", "symbol": "regexec"},
+            ],
+            "regex_api_dynamic_string_references": [
+                {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
+                {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
+                {"path": "usr/lib/libform.so.6.6", "symbol": "regexec"},
+                {"path": "usr/lib/libformw.so.6.6", "symbol": "regexec"},
+            ],
             "elf_without_dynamic_section": [],
             "catopen_not_in_runtime_elf_imports": True,
-            "glibc_regex_not_in_runtime_elf_imports": True,
+            "glibc_regex_not_in_runtime_elf_imports": False,
+        },
+        "glibc_regex_runtime_evidence": {
+            "scanner_callers": [
+                {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
+                {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
+                {"path": "usr/lib/libform.so.6.6", "symbol": "regexec"},
+                {"path": "usr/lib/libformw.so.6.6", "symbol": "regexec"},
+            ],
+            "mapped_libraries": [],
+            "source_dynamic_loading_absent": True,
+            "application_modules_imported": [
+                "app.api", "rag_service", "auth_oidc", "document_source",
+                "reference_answer", "reference_ranking", "production_admin",
+                "production_runtime", "production_store", "disaster_recovery",
+                "pdf_transport", "pdf_worker", "pdf_daemon",
+            ],
         },
     }
 
@@ -283,13 +309,25 @@ def test_glibc_catopen_disposition_fails_closed_without_elf_evidence():
         )
 
 
-def test_glibc_regex_disposition_fails_closed_without_elf_evidence():
+def test_glibc_regex_disposition_fails_closed_when_caller_is_loaded():
     runtime = evidence()
-    runtime["invariants"]["glibc_regex_not_in_runtime_elf_imports"] = False
-    runtime["glibc_catopen_evidence"]["regex_api_undefined_imports"] = [
-        {"path": "usr/lib/libexample.so", "symbol": "regcomp"}
+    runtime["invariants"]["glibc_regex_api_not_loaded_by_application"] = False
+    runtime["glibc_regex_runtime_evidence"]["mapped_libraries"] = [
+        "/usr/lib/libform.so.6.6"
     ]
-    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete|glibc catopen"):
+    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete"):
+        evaluate_release(
+            grype(gmatch("CVE-2026-145112", "glibc-2.44", "2.44-r35", "Low")),
+            trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
+        )
+
+
+def test_glibc_regex_disposition_rejects_unexpected_elf_callers():
+    runtime = evidence()
+    runtime["glibc_catopen_evidence"]["regex_api_undefined_imports"].append(
+        {"path": "usr/lib/libunexpected.so", "symbol": "regcomp"}
+    )
+    with pytest.raises(ValueError, match="runtime reachability evidence"):
         evaluate_release(
             grype(gmatch("CVE-2026-145112", "glibc-2.44", "2.44-r35", "Low")),
             trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
@@ -450,6 +488,8 @@ def test_release_vex_binds_runtime_components_and_justifications():
     assert "conflicting-header regression probe passes" in statements["CVE-2026-147483"]["impact_statement"]
     assert statements["CVE-2026-146837"]["status"] == "not_affected"
     assert statements["CVE-2026-146837"]["justification"] == "vulnerable_code_not_in_execute_path"
+    assert statements["CVE-2026-145112"]["status"] == "not_affected"
+    assert statements["CVE-2026-145112"]["justification"] == "vulnerable_code_not_in_execute_path"
     assert "justification" not in statements["CVE-2026-115559"]
     assert statements["CVE-2026-19552"]["status"] == "not_affected"
     assert statements["CVE-2026-19552"]["justification"] == "vulnerable_code_not_in_execute_path"
