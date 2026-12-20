@@ -87,6 +87,18 @@
       "scanner_packages": [
         "glibc-2.44"
       ]
+    },
+    {
+      "id": "CVE-2026-145112",
+      "package": "glibc-2.44",
+      "version": "2.44-r35",
+      "type": "apk",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "evidence": "The exact runtime rootfs scan examines every ELF symbol table for undefined regcomp/regexec imports and every non-libc ELF for those function references. No imports or dynamic references are present, and uninspectable static ELFs fail the scan. The workload therefore does not call the vulnerable glibc POSIX regular-expression allocation path.",
+      "purl_package": "glibc-2.44",
+      "scanner_packages": [
+        "glibc-2.44"
+      ]
     }
   ],
   "reviewed_against": [
@@ -95,7 +107,8 @@
     "https://www.cve.org/CVERecord?id=CVE-2026-19552",
     "https://www.cve.org/CVERecord?id=CVE-2026-119586",
     "https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/",
-    "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625"
+    "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625",
+    "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0034;hb=HEAD"
   ],
   "issued_at": "2026-12-08T00:00:00Z",
   "author": "https://github.com/milos-plavsic",
