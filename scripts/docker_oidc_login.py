@@ -59,7 +59,7 @@ def _https_json_request(
     github_host_ok = (
         github_actions_host
         and host.endswith(".actions.githubusercontent.com")
-        and host.count(".") == 2
+        and host.count(".") == 3
         and re.fullmatch(r"[a-z0-9-]+\.actions\.githubusercontent\.com", host) is not None
     )
     fixed_host_ok = allowed_host is not None and host == allowed_host
