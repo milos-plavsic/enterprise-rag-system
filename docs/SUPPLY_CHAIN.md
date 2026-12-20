@@ -84,8 +84,15 @@ collecting negative evidence even when no candidate passes. It does not publish
 images, request registry secrets, sign artifacts or replace the production
 gate.
 
-Docker Hardened Images may require authenticated access to dhi.io. Record an
-unavailable candidate as unavailable, not vulnerable or safe. See the
+Docker Hardened Images are evaluated only from protected-main push or
+workflow-dispatch runs. Pull-request matrix jobs are skipped, retaining their
+required check names without exposing registry credentials to PR-controlled
+code. On main, the workflow exchanges GitHub's OIDC identity for a five-minute
+Docker token and pulls both DHI stages before building from the resolved
+digests. No PAT or OAT is stored in GitHub. The one-time Docker organization
+connection and repository variables are documented in [DHI OIDC setup](DHI_OIDC.md).
+A failed authentication remains a failed evaluation, never a pass or an
+assumption that an unavailable image is safe. See the
 [DHI Python guide](https://hub.docker.com/hardened-images/catalog/dhi/python/guides)
 and [Chainguard image catalog](https://images.chainguard.dev/directory/image/python).
 Do not substitute an unrelated Python minor version to obtain a green result.

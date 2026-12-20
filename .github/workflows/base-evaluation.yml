@@ -2,6 +2,8 @@ name: Base image evaluation (non-release)
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -14,8 +16,14 @@ defaults:
 jobs:
   evaluate:
     name: Evaluate ${{ matrix.name }}
+    # DHI images are private. Their jobs are deliberately skipped for PRs;
+    # only protected-main push/dispatch runs may obtain Docker OIDC tokens.
+    if: ${{ !startsWith(matrix.name, 'docker-hardened') || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +77,7 @@ jobs:
       PURGE_BUSYBOX: ${{ matrix.name != 'chainguard-dev' }}
       RAG_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
       RAG_GID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
+      DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -79,7 +88,31 @@ jobs:
       - name: Install pinned OCI identity verifier dependency
         run: >-
           python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
-      # PR-controlled workflow code must never receive registry credentials. Candidate pulls are anonymous.
+      # Pull-only, short-lived Docker credentials are issued only from protected main.
+      # The Docker OIDC ruleset must match exactly:
+      # repo:milos-plavsic/enterprise-rag-system:ref:refs/heads/main
+      - name: Exchange GitHub OIDC identity for a short-lived DHI token
+        if: startsWith(matrix.name, 'docker-hardened') && github.ref == 'refs/heads/main'
+        env:
+          DOCKER_ORG: ${{ vars.DOCKER_ORG }}
+          DOCKER_OIDC_CONNECTION_ID: ${{ vars.DOCKER_OIDC_CONNECTION_ID }}
+        run: python3 scripts/docker_oidc_login.py
+      - name: Pull and pin both DHI bases before the five-minute token expires
+        if: startsWith(matrix.name, 'docker-hardened')
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
+          build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+          [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG" 2>&1 | tee evaluation/pull-runtime.log
+          runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
+          [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+          printf 'build=%s\nruntime=%s\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
+          {
+            printf 'DHI_BUILD_BASE=%s\n' "$build_base"
+            printf 'DHI_RUNTIME_BASE=%s\n' "$runtime_base"
+          } >> "$GITHUB_ENV"
       - name: Resolve candidate and record build outcome
         id: build
         continue-on-error: true
@@ -95,14 +128,11 @@ jobs:
             sed -n '2p' Dockerfile > evaluation/resolved-base.txt
             docker buildx build --platform linux/amd64 --provenance=false --load --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           elif [[ -n "$RUNTIME_BASE_TAG" ]]; then
-            docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
-            build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+            build_base="${DHI_BUILD_BASE:?DHI build base was not pulled and pinned}"
+            runtime_base="${DHI_RUNTIME_BASE:?DHI runtime base was not pulled and pinned}"
             [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
-            docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG" 2>&1 | tee evaluation/pull-runtime.log
-            runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
             [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
-            printf 'build=%s\nruntime=%s\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
-            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker buildx build --platform linux/amd64 --pull=false --provenance=false --load --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           else
             docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
             base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
@@ -115,6 +145,11 @@ jobs:
           # Preserve the exact candidate image scanned below for independent
           # archive/config/manifest identity verification.
           docker save "$CANDIDATE" --output evaluation/image.tar
+      - name: Remove the ephemeral DHI registry credential
+        if: always() && startsWith(matrix.name, 'docker-hardened')
+        run: |
+          docker logout dhi.io >/dev/null 2>&1 || true
+          rm -rf -- "$DOCKER_CONFIG"
       - name: Record runtime compatibility and security invariants
         id: runtime
         if: steps.build.outcome == 'success'

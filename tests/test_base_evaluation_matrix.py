@@ -150,3 +150,47 @@ def test_pull_request_base_evaluation_never_receives_registry_secrets() -> None:
     assert "docker login" not in workflow
     assert "REGISTRY_TOKEN" not in workflow
     assert "DOCKERHUB_TOKEN" not in workflow
+
+
+def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    required = {
+        item["context"]
+        for item in policy["required_status_checks"]["checks"]
+        if item["context"].startswith("Evaluate ")
+    }
+
+    # The matrix names remain stable so GitHub's required check contexts do not drift.
+    assert "Evaluate docker-hardened-dev" in required
+    assert "Evaluate docker-hardened-alpine" in required
+    assert "push:" in workflow and "branches: [main]" in workflow
+    assert "github.event_name == 'pull_request'" not in workflow
+    assert "github.ref == 'refs/heads/main'" in workflow
+    assert "github.event_name == 'push'" in workflow
+    assert "github.event_name == 'workflow_dispatch'" in workflow
+
+
+def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert "id-token: write" in workflow
+    assert "vars.DOCKER_ORG" in workflow
+    assert "vars.DOCKER_OIDC_CONNECTION_ID" in workflow
+    assert "scripts/docker_oidc_login.py" in workflow
+    assert "docker logout dhi.io" in workflow
+    assert "rm -rf -- \"$DOCKER_CONFIG\"" in workflow
+    assert "secrets." not in workflow
+    assert "REGISTRY_TOKEN" not in workflow
+    assert "DOCKERHUB_TOKEN" not in workflow
+
+
+def test_dhi_bases_are_pulled_and_digest_pinned_before_candidate_build() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    pull = workflow.index("name: Pull and pin both DHI bases")
+    build = workflow.index("name: Resolve candidate and record build outcome")
+    assert pull < build
+    assert 'docker pull --platform linux/amd64 "$BASE_TAG"' in workflow
+    assert 'docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG"' in workflow
+    assert '${DHI_BUILD_BASE:?DHI build base was not pulled and pinned}' in workflow
+    assert '${DHI_RUNTIME_BASE:?DHI runtime base was not pulled and pinned}' in workflow
+    assert "--pull=false" in workflow

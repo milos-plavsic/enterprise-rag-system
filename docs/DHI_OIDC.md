@@ -1,0 +1,68 @@
+# Docker Hardened Images OIDC setup
+
+The comparative evaluation pulls two authenticated Docker Hardened Images
+(DHI) from `dhi.io`. It deliberately does not use a PAT, OAT, Docker password,
+or GitHub Actions secret.
+
+## One-time Docker organization configuration
+
+An owner or editor of the Docker organization must create an OIDC connection
+in Docker Home:
+
+1. Open **Identity & auth → OIDC connections → Create OIDC connection**.
+2. Select GitHub as the trusted identity provider.
+3. Create one ruleset whose subject claim is exactly:
+
+   `repo:milos-plavsic/enterprise-rag-system:ref:refs/heads/main`
+
+   Do not use a wildcard, repository-wide rule, pull-request subject, or
+   feature-branch rule. This repository predates GitHub's July 15, 2026
+   immutable-subject rollout and uses the legacy subject format unless
+   immutable claims were explicitly enabled. When immutable claims are enabled,
+   configure the exact immutable subject shown by GitHub for this repository,
+   still restricted to `refs/heads/main`.
+
+4. Do not grant image-push, Docker Build Cloud, or unrelated repository access.
+   The workflow only needs to read the DHI subscription's `dhi.io` images.
+   Docker's DHI-specific OIDC compatibility behavior permits DHI reads without
+   broad Docker Hub namespace permissions; the DHI subscription still controls
+   which variants the organization may pull.
+5. Create the connection and copy its connection ID.
+
+Docker requires a Team, Business, or DHI subscription (or eligible sponsored
+open-source organization) and an owner/editor to create the connection.
+See [Docker's OIDC connection guide](https://docs.docker.com/security/authentication/oidc-connections/create-manage/)
+and [DHI OIDC instructions](https://docs.docker.com/dhi/how-to/use/).
+
+## GitHub repository variables
+
+Set these two **Actions variables** in
+**Settings → Secrets and variables → Actions → Variables**:
+
+| Variable | Value |
+|---|---|
+| `DOCKER_ORG` | The Docker organization namespace (not a personal username) |
+| `DOCKER_OIDC_CONNECTION_ID` | The OIDC connection ID copied from Docker Home |
+
+Neither value is a credential. Do not create a PAT/OAT secret as a workaround.
+
+## Workflow trust model
+
+- Pull requests do not run the DHI matrix entries. Their required check
+  contexts remain present and are reported as skipped; public base-image
+  candidates still run on the PR.
+- DHI entries run only on a push to protected `main`, or a manually dispatched
+  workflow whose selected ref is `main`.
+- Docker's ruleset matches only the exact main-branch OIDC subject above.
+  A pull-request token has a different subject and cannot obtain a Docker token.
+- The helper requests the GitHub ID token with audience
+  `https://identity.docker.com`, exchanges it for a Docker-issued token, sends
+  that token only on Docker CLI stdin, and masks it in Actions logs.
+- The short-lived token is used to pull both base images promptly. The
+  candidate build then uses their resolved SHA-256 digests with remote pulling
+  disabled. The temporary Docker config is logged out and deleted immediately
+  after the build.
+
+After creating the connection and variables, run the **Base image evaluation
+(non-release)** workflow on `main`. A DHI authentication failure is a hard
+failure; it is not converted into a successful skipped or unavailable result.
