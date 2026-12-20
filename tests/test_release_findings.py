@@ -59,6 +59,26 @@ def evidence():
             "no_setuptools": True,
             "runtime_user_nonroot": True,
             "ssl_get_server_certificate_not_in_execute_path": True,
+            "catopen_not_in_runtime_elf_imports": True,
+            "lang_environment_fixed": True,
+            "http_client_conflicting_content_lengths_rejected": True,
+        },
+        "runtime_lang": "C.UTF-8",
+        "runtime_lc_all": "C.UTF-8",
+        "http_client_security_patch": {
+            "upstream_commit": "04a2d78c194449a288525b58f071756d183ac625",
+            "module_path": "/opt/stdlib-patches/http/client.py",
+            "module_sha256": "sha256:" + hashlib.sha256(b"patched-client").hexdigest(),
+            "conflicting_content_lengths_rejected": True,
+            "identical_content_lengths_accepted": True,
+        },
+        "glibc_catopen_evidence": {
+            "schema": 1,
+            "rootfs_tar_sha256": "sha256:" + hashlib.sha256(b"rootfs").hexdigest(),
+            "elf_files_scanned": 17,
+            "catopen_undefined_imports": [],
+            "catopen_dynamic_string_references": [],
+            "catopen_not_in_runtime_elf_imports": True,
         },
     }
 
@@ -76,6 +96,8 @@ def sbom():
             {"name": "openssl-4.0-libssl", "versionInfo": "4.0.4-r4"},
             {"name": "sqlite-libs", "versionInfo": "3.55.0-r0"},
             {"name": "ca-certificates-bundle", "versionInfo": "20261118-r0"},
+            {"name": "glibc-2.44", "versionInfo": "2.44-r35"},
+            {"name": "glibc-2.44-locale-posix", "versionInfo": "2.44-r35"},
         ],
     }
 
@@ -220,6 +242,8 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
         grype(
             gmatch("CVE-2026-115559", "python-3.15", PYTHON_VERSION),
             gmatch("CVE-2026-16052", "python-3.15", PYTHON_VERSION, "Low"),
+            gmatch("CVE-2026-147483", "python-3.15", PYTHON_VERSION, "Medium"),
+            gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35", "High"),
         ),
         trivy(
             tmatch("CVE-2026-19552", "python-3.15-runtime", PYTHON_VERSION, "NEGLIGIBLE"),
@@ -228,13 +252,39 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
         evidence(), policy(), identity(), sbom(), dockerfile_raw(),
     )
     assert result["unresolved"] == []
-    assert len(result["resolved"]) == 4
+    assert len(result["resolved"]) == 6
     assert {row["id"]: row["disposition"] for row in result["resolved"]} == {
         "CVE-2026-115559": "fixed",
         "CVE-2026-16052": "fixed",
+        "CVE-2026-147483": "fixed",
         "CVE-2026-19552": "not_affected",
         "CVE-2026-119586": "not_affected",
+        "CVE-2026-146837": "not_affected",
     }
+
+
+def test_glibc_catopen_disposition_fails_closed_without_elf_evidence():
+    runtime = evidence()
+    runtime["invariants"]["catopen_not_in_runtime_elf_imports"] = False
+    runtime["glibc_catopen_evidence"]["catopen_undefined_imports"] = [
+        {"path": "usr/lib/libexample.so", "kind": "undefined-dynamic-symbol"}
+    ]
+    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete|glibc catopen"):
+        evaluate_release(
+            grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35", "High")),
+            trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
+        )
+
+
+def test_cpython_http_client_disposition_fails_closed_without_runtime_probe():
+    runtime = evidence()
+    runtime["invariants"]["http_client_conflicting_content_lengths_rejected"] = False
+    runtime["http_client_security_patch"]["conflicting_content_lengths_rejected"] = False
+    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete|CVE-2026-147483"):
+        evaluate_release(
+            grype(gmatch("CVE-2026-147483", "python-3.15", PYTHON_VERSION)),
+            trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
+        )
 
 
 def test_unreviewed_python_cve_remains_unresolved():
