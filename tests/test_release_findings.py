@@ -421,11 +421,15 @@ def test_release_vex_binds_runtime_components_and_justifications():
     )
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
     assert set(statements) == {
-        "CVE-2026-115559", "CVE-2026-16052",
-        "CVE-2026-19552", "CVE-2026-119586",
+        "CVE-2026-115559", "CVE-2026-16052", "CVE-2026-147483",
+        "CVE-2026-19552", "CVE-2026-119586", "CVE-2026-146837",
     }
     assert statements["CVE-2026-115559"]["status"] == "fixed"
     assert statements["CVE-2026-16052"]["status"] == "fixed"
+    assert statements["CVE-2026-147483"]["status"] == "fixed"
+    assert "conflicting-header regression probe passes" in statements["CVE-2026-147483"]["impact_statement"]
+    assert statements["CVE-2026-146837"]["status"] == "not_affected"
+    assert statements["CVE-2026-146837"]["justification"] == "vulnerable_code_not_in_execute_path"
     assert "justification" not in statements["CVE-2026-115559"]
     assert statements["CVE-2026-19552"]["status"] == "not_affected"
     assert statements["CVE-2026-19552"]["justification"] == "vulnerable_code_not_in_execute_path"
