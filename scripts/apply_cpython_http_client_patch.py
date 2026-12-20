@@ -15,7 +15,7 @@ OLD_BLOCK = """        # do we have a Content-Length?
         if length is not None:
             # RFC 9112, section 5.1: optional whitespace (SP / HTAB) around
             # the field value is not part of the value.
-            length = length.strip(' \t')
+            length = length.strip(' \\t')
         if length and not self.chunked and _is_legal_content_length(length):
             self.length = int(length)
         else:
@@ -26,7 +26,7 @@ NEW_BLOCK = """        # do we have a Content-Length?
         lengths_csv = ",".join(self.headers.get_all("content-length", ()))
         # RFC 9112, section 5.1: optional whitespace (SP / HTAB) around
         # the field value is not part of the value.
-        lengths = [v.strip(' \t') for v in lengths_csv.split(",")]
+        lengths = [v.strip(' \\t') for v in lengths_csv.split(",")]
         length = lengths.pop() if lengths else ""
         if self.chunked:
             # NOTE: RFC 2616, S4.4, #3 says we ignore this if tr_enc is "chunked"
