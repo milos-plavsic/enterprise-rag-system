@@ -32,6 +32,7 @@ def test_release_decisions_and_vex_are_required_before_validation():
         "rag-image-identity.json",
         "rag-build-metadata.json",
         "rag-scan-comparison.json",
+        "rag-glibc-catopen-evidence.json",
         "rag.spdx.json",
         "security/chainguard-python-runtime.json",
         "chainguard-runtime.spdx.json",
@@ -47,6 +48,7 @@ def test_release_decisions_and_vex_are_required_before_validation():
     assert "if-no-files-found: error" in release_artifact
     for required in (
         "rag-openssl-evidence.json",
+        "rag-glibc-catopen-evidence.json",
         "rag-release-decisions.json",
         "rag-release.openvex.json",
         "Dockerfile",
@@ -69,3 +71,20 @@ def test_exact_release_inputs_are_checksummed_and_attested():
     ):
         assert required in workflow
     assert "Verifying signed provenance for $subject" in workflow
+
+
+def test_production_image_backports_http_client_fix_and_pins_locale():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose = (ROOT / "compose.production.yml").read_text(encoding="utf-8")
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+
+    assert "scripts/apply_cpython_http_client_patch.py" in dockerfile
+    assert "PYTHONPATH=/opt/stdlib-patches LANG=C.UTF-8 LC_ALL=C.UTF-8" in dockerfile
+    assert "04a2d78c194449a288525b58f071756d183ac625" in (
+        ROOT / "scripts" / "apply_cpython_http_client_patch.py"
+    ).read_text(encoding="utf-8")
+    assert "LANG: C.UTF-8" in compose
+    assert "LC_ALL: C.UTF-8" in compose
+    assert "Collect glibc catopen ELF reachability evidence" in workflow
+    assert "scripts/glibc_catopen_reachability.py" in workflow
+    assert "/glibc-catopen-evidence.json" in workflow
