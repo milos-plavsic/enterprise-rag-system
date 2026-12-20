@@ -68,6 +68,9 @@ jobs:
       PACKAGE_MANAGER: ${{ matrix.package_manager }}
       CANDIDATE_DOCKERFILE: ${{ matrix.dockerfile || 'Dockerfile.candidate' }}
       CANDIDATE: rag-evaluation:${{ matrix.name }}
+      RUNTIME_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
+      RAG_UID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
+      RAG_GID: ${{ matrix.package_manager == 'dpkg' && '10001' || '65532' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -166,7 +169,7 @@ jobs:
             base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
             [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
             printf '%s\n' "$base" > evaluation/resolved-base.txt
-            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER" --build-arg "RUNTIME_UID=$RUNTIME_UID" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
           fi
           echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
           docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
@@ -181,6 +184,10 @@ jobs:
           case "$PACKAGE_MANAGER" in
             dhi-alpine)
               docker run --rm --network none --mount "type=bind,src=$PWD/scripts/check_dhi_fips_runtime.py,dst=/check_dhi_fips_runtime.py,readonly" --entrypoint python3 "$CANDIDATE" /check_dhi_fips_runtime.py | tee evaluation/runtime.json
+              ;;
+            apk)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" \
+                --entrypoint python3 "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\\n\\n"); matches=[r for r in records if "P:sqlite-libs" in r.splitlines()]; assert len(matches)==1, len(matches); version=next(line[2:] for line in matches[0].splitlines() if line.startswith("V:")); match=re.match(r"^(\\d+(?:\\.\\d+){1,2})",version); assert match, version; numbers=tuple(map(int,match.group(1).split("."))); print(json.dumps(dict(package_manager="apk",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=version,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert numbers >= (3,54,1); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==65532' | tee evaluation/runtime.json
               ;;
             dpkg)
               docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" \
