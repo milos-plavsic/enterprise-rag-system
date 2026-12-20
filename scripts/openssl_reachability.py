@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import http.client
+import io
 import hashlib
 import importlib.metadata
 import json
@@ -19,6 +21,7 @@ else:
 
 APP = Path("/app")
 SITE_PACKAGES = Path("/opt/venv/lib/python3.15/site-packages")
+HTTP_CLIENT_PATCH = Path("/opt/stdlib-patches/http/client.py")
 
 
 def source_inventory(root: Path | None = None) -> tuple[str, str]:
@@ -99,14 +102,106 @@ def image_config(path: Path) -> dict:
     config = document[0].get("Config")
     if not isinstance(config, dict):
         raise RuntimeError("Docker image config missing")
+    environment = config.get("Env")
+    if not isinstance(environment, list):
+        raise RuntimeError("Docker image environment is missing")
+    values = {}
+    for item in environment:
+        if isinstance(item, str) and "=" in item:
+            key, value = item.split("=", 1)
+            values[key] = value
+    if values.get("LANG") != "C.UTF-8" or values.get("LC_ALL") != "C.UTF-8":
+        raise RuntimeError("runtime image locale must be pinned to C.UTF-8")
     return config
 
 
+def http_client_conflicting_content_lengths_rejected() -> bool:
+    class FakeSocket:
+        def __init__(self, payload: bytes) -> None:
+            self.payload = payload
+
+        def makefile(self, _mode: str):
+            return io.BytesIO(self.payload)
+
+    conflicting = (
+        b"HTTP/1.1 200 OK\\r\\n"
+        b"Content-Length: 6\\r\\n"
+        b"Content-Length: 4\\r\\n"
+        b"\\r\\nbody"
+    )
+    response = http.client.HTTPResponse(FakeSocket(conflicting), method="GET")
+    try:
+        response.begin()
+    except http.client.HTTPException as exc:
+        return str(exc) == "got conflicting Content-Length values"
+    finally:
+        response.close()
+    return False
+
+
+def http_client_redundant_content_lengths_accepted() -> bool:
+    class FakeSocket:
+        def __init__(self, payload: bytes) -> None:
+            self.payload = payload
+
+        def makefile(self, _mode: str):
+            return io.BytesIO(self.payload)
+
+    identical = (
+        b"HTTP/1.1 200 OK\\r\\n"
+        b"Content-Length: 4\\r\\n"
+        b"Content-Length: 4\\r\\n"
+        b"\\r\\nbody"
+    )
+    response = http.client.HTTPResponse(FakeSocket(identical), method="GET")
+    try:
+        response.begin()
+        return response.read() == b"body"
+    finally:
+        response.close()
+
+
+def http_client_patch_evidence() -> dict:
+    module_path = Path(http.client.__file__).resolve()
+    expected_path = HTTP_CLIENT_PATCH.resolve()
+    if module_path != expected_path:
+        raise RuntimeError(
+            f"patched http.client not loaded: {module_path} != {expected_path}"
+        )
+    if not HTTP_CLIENT_PATCH.is_file():
+        raise RuntimeError("patched http.client file is missing")
+    rejects_conflicts = http_client_conflicting_content_lengths_rejected()
+    accepts_identical = http_client_redundant_content_lengths_accepted()
+    if not rejects_conflicts or not accepts_identical:
+        raise RuntimeError("CVE-2026-147483 HTTP parser regression probe failed")
+    return {
+        "upstream_commit": "04a2d78c194449a288525b58f071756d183ac625",
+        "module_path": str(module_path),
+        "module_sha256": "sha256:" + hashlib.sha256(HTTP_CLIENT_PATCH.read_bytes()).hexdigest(),
+        "conflicting_content_lengths_rejected": rejects_conflicts,
+        "identical_content_lengths_accepted": accepts_identical,
+    }
+
+
 def main() -> int:
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: openssl_reachability.py IMAGE_INSPECT.json OUTPUT.json|-")
+    if len(sys.argv) != 4:
+        raise SystemExit(
+            "usage: openssl_reachability.py IMAGE_INSPECT.json GLIBC_EVIDENCE.json OUTPUT.json|-"
+        )
 
     config = image_config(Path(sys.argv[1]))
+    glibc_evidence = strict_json_loads(Path(sys.argv[2]).read_bytes())
+    if (
+        not isinstance(glibc_evidence, dict)
+        or glibc_evidence.get("schema") != 1
+        or glibc_evidence.get("catopen_not_in_runtime_elf_imports") is not True
+        or not isinstance(glibc_evidence.get("rootfs_tar_sha256"), str)
+        or not glibc_evidence["rootfs_tar_sha256"].startswith("sha256:")
+    ):
+        raise RuntimeError("glibc catopen reachability evidence is incomplete")
+    if os.getenv("LANG") != "C.UTF-8" or os.getenv("LC_ALL") != "C.UTF-8":
+        raise RuntimeError("runtime LANG and LC_ALL must be fixed to C.UTF-8")
+    http_patch = http_client_patch_evidence()
     if config.get("User") not in {"65532:65532", "65532"}:
         raise RuntimeError("runtime image is not configured for the Chainguard nonroot UID")
     if config.get("Entrypoint") not in (None, []):
@@ -179,6 +274,10 @@ def main() -> int:
         "runtime_sqlite": sqlite3.sqlite_version,
         "runtime_uid": os.getuid(),
         "runtime_gid": os.getgid(),
+        "runtime_lang": os.environ.get("LANG"),
+        "runtime_lc_all": os.environ.get("LC_ALL"),
+        "http_client_security_patch": http_patch,
+        "glibc_catopen_evidence": glibc_evidence,
         "runtime_ca_file": ca_file,
         "runtime_ca_dir": ca_dir,
         "runtime_libraries": {
@@ -202,13 +301,16 @@ def main() -> int:
             "no_setuptools": no_setuptools,
             "runtime_user_nonroot": os.getuid() == 65532 and os.getgid() == 65532,
             "ssl_get_server_certificate_not_in_execute_path": ssl_server_cert_absent,
+            "catopen_not_in_runtime_elf_imports": glibc_evidence["catopen_not_in_runtime_elf_imports"],
+            "lang_environment_fixed": os.environ.get("LANG") == "C.UTF-8" and os.environ.get("LC_ALL") == "C.UTF-8",
+            "http_client_conflicting_content_lengths_rejected": http_patch["conflicting_content_lengths_rejected"],
         },
     }
     output = json.dumps(evidence, indent=2, sort_keys=True) + "\n"
     if sys.argv[2] == "-":
         print(output, end="")
     else:
-        Path(sys.argv[2]).write_text(output, encoding="utf-8")
+        Path(sys.argv[3]).write_text(output, encoding="utf-8")
     return 0
 
 
