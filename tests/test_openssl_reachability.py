@@ -68,11 +68,25 @@ def test_distribution_absent_checks_installed_metadata(monkeypatch):
 
 def test_image_config_requires_one_image_and_a_config_object(tmp_path):
     path = tmp_path / "inspect.json"
-    path.write_text(json.dumps([{"Config": {"User": "65532:65532", "Entrypoint": []}}]))
+    path.write_text(json.dumps([{"Config": {
+        "User": "65532:65532",
+        "Entrypoint": [],
+        "Env": ["LANG=C.UTF-8", "LC_ALL=C.UTF-8"],
+    }}]))
     assert reachability.image_config(path)["User"] == "65532:65532"
     path.write_text(json.dumps([{}, {}]))
     with pytest.raises(RuntimeError, match="one inspected runtime image"):
         reachability.image_config(path)
     path.write_text(json.dumps([{"Config": None}]))
     with pytest.raises(RuntimeError, match="Docker image config missing"):
+        reachability.image_config(path)
+
+def test_image_config_rejects_unpinned_process_locale(tmp_path):
+    path = tmp_path / "inspect.json"
+    path.write_text(json.dumps([{"Config": {
+        "User": "65532:65532",
+        "Entrypoint": [],
+        "Env": ["LANG=../../tmp", "LC_ALL=../../tmp"],
+    }}]))
+    with pytest.raises(RuntimeError, match="locale must be pinned"):
         reachability.image_config(path)
