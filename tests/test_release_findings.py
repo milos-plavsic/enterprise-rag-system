@@ -60,6 +60,7 @@ def evidence():
             "runtime_user_nonroot": True,
             "ssl_get_server_certificate_not_in_execute_path": True,
             "catopen_not_in_runtime_elf_imports": True,
+            "glibc_regex_not_in_runtime_elf_imports": True,
             "lang_environment_fixed": True,
             "http_client_conflicting_content_lengths_rejected": True,
         },
@@ -78,8 +79,11 @@ def evidence():
             "elf_files_scanned": 17,
             "catopen_undefined_imports": [],
             "catopen_dynamic_string_references": [],
+            "regex_api_undefined_imports": [],
+            "regex_api_dynamic_string_references": [],
             "elf_without_dynamic_section": [],
             "catopen_not_in_runtime_elf_imports": True,
+            "glibc_regex_not_in_runtime_elf_imports": True,
         },
     }
 
@@ -245,6 +249,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
             gmatch("CVE-2026-16052", "python-3.15", PYTHON_VERSION, "Low"),
             gmatch("CVE-2026-147483", "python-3.15", PYTHON_VERSION, "Medium"),
             gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35", "High"),
+            gmatch("CVE-2026-145112", "glibc-2.44", "2.44-r35", "Low"),
         ),
         trivy(
             tmatch("CVE-2026-19552", "python-3.15-runtime", PYTHON_VERSION, "NEGLIGIBLE"),
@@ -253,7 +258,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
         evidence(), policy(), identity(), sbom(), dockerfile_raw(),
     )
     assert result["unresolved"] == []
-    assert len(result["resolved"]) == 6
+    assert len(result["resolved"]) == 7
     assert {row["id"]: row["disposition"] for row in result["resolved"]} == {
         "CVE-2026-115559": "fixed",
         "CVE-2026-16052": "fixed",
@@ -261,6 +266,7 @@ def test_exact_fixed_and_not_affected_cves_are_accounted():
         "CVE-2026-19552": "not_affected",
         "CVE-2026-119586": "not_affected",
         "CVE-2026-146837": "not_affected",
+        "CVE-2026-145112": "not_affected",
     }
 
 
@@ -273,6 +279,19 @@ def test_glibc_catopen_disposition_fails_closed_without_elf_evidence():
     with pytest.raises(ValueError, match="runtime hardening invariants are incomplete|glibc catopen"):
         evaluate_release(
             grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35", "High")),
+            trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
+        )
+
+
+def test_glibc_regex_disposition_fails_closed_without_elf_evidence():
+    runtime = evidence()
+    runtime["invariants"]["glibc_regex_not_in_runtime_elf_imports"] = False
+    runtime["glibc_catopen_evidence"]["regex_api_undefined_imports"] = [
+        {"path": "usr/lib/libexample.so", "symbol": "regcomp"}
+    ]
+    with pytest.raises(ValueError, match="runtime hardening invariants are incomplete|glibc catopen"):
+        evaluate_release(
+            grype(gmatch("CVE-2026-145112", "glibc-2.44", "2.44-r35", "Low")),
             trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
         )
 
