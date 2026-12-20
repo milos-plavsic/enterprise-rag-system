@@ -389,7 +389,7 @@ def evaluate(
                 unresolved.append(row)
                 continue
         if disposition == "not_affected" and matched["id"] == "CVE-2026-145112":
-            if evidence["invariants"]["glibc_regex_not_in_runtime_elf_imports"] is not True:
+            if evidence["invariants"]["glibc_regex_api_not_loaded_by_application"] is not True:
                 unresolved.append(row)
                 continue
         if disposition == "fixed" and matched["id"] == "CVE-2026-147483":
