@@ -44,6 +44,7 @@ def scan_rootfs_tar(path: Path) -> dict:
     elf_count = 0
     imports: list[dict] = []
     dynamic_string_refs: list[str] = []
+    elf_without_dynamic_section: list[str] = []
     with tarfile.open(path, mode="r:*") as archive, tempfile.TemporaryDirectory(
         prefix="rag-glibc-catopen-"
     ) as temporary:
@@ -73,19 +74,33 @@ def scan_rootfs_tar(path: Path) -> dict:
 
             target = Path(temporary) / f"elf-{elf_count}"
             target.write_bytes(raw)
-            result = subprocess.run(
-                [readelf, "--wide", "--dyn-syms", str(target)],
+            symbols = subprocess.run(
+                [readelf, "--wide", "--syms", str(target)],
                 check=False,
                 capture_output=True,
                 text=True,
             )
-            if result.returncode != 0:
+            if symbols.returncode != 0:
                 raise RuntimeError(
-                    f"readelf failed for runtime ELF member {member.name}: "
-                    f"{result.stderr.strip()}"
+                    f"readelf symbol scan failed for runtime ELF member {member.name}: "
+                    f"{symbols.stderr.strip()}"
                 )
-            if has_undefined_catopen(result.stdout):
-                imports.append({"path": member.name, "kind": "undefined-dynamic-symbol"})
+            if has_undefined_catopen(symbols.stdout):
+                imports.append({"path": member.name, "kind": "undefined-symbol"})
+
+            dynamic = subprocess.run(
+                [readelf, "--wide", "--dynamic", str(target)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if dynamic.returncode != 0:
+                raise RuntimeError(
+                    f"readelf dynamic-section scan failed for runtime ELF member {member.name}: "
+                    f"{dynamic.stderr.strip()}"
+                )
+            if "There is no dynamic section" in dynamic.stdout + dynamic.stderr:
+                elf_without_dynamic_section.append(member.name)
 
     return {
         "schema": 1,
@@ -93,7 +108,10 @@ def scan_rootfs_tar(path: Path) -> dict:
         "elf_files_scanned": elf_count,
         "catopen_undefined_imports": imports,
         "catopen_dynamic_string_references": sorted(set(dynamic_string_refs)),
-        "catopen_not_in_runtime_elf_imports": not imports and not dynamic_string_refs,
+        "elf_without_dynamic_section": sorted(elf_without_dynamic_section),
+        "catopen_not_in_runtime_elf_imports": (
+            not imports and not dynamic_string_refs and not elf_without_dynamic_section
+        ),
     }
 
 
