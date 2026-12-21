@@ -119,7 +119,7 @@ def test_scan_checks_consumer_elf_linked_to_libc_for_lookup_strings(tmp_path, mo
             returncode = 0
             stderr = ""
         result = Result()
-        if command[1] == "--syms":
+        if command[2] == "--syms":
             result.stdout = symbols[target]
         else:
             result.stdout = dynamics[target]
