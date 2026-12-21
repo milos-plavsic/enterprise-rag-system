@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/smoke-idp-tls-minimum
+  workflow_dispatch:
 
 permissions:
   contents: read
