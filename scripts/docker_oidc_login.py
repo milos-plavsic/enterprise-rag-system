@@ -21,7 +21,7 @@ AUDIENCE = "https://identity.docker.com"
 EXCHANGE_URL = "https://identity.docker.com/oauth/token"
 MAX_RESPONSE_BYTES = 65_536
 MAX_TOKEN_LENGTH = 16_384
-BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+={0,}\\Z")
+BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+={0,}\Z")
 
 
 class OIDCLoginError(RuntimeError):

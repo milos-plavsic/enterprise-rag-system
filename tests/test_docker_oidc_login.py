@@ -126,7 +126,7 @@ def test_docker_exchange_uses_required_token_exchange_grant_and_fixed_endpoint(m
 
 def test_github_identity_response_rejects_non_bearer_token_before_return(monkeypatch):
     install_fake_https(monkeypatch, Response({
-        "value": "token\\n::warning::injected-workflow-command"
+        "value": "token\n::warning::injected-workflow-command"
     }))
     with pytest.raises(login.OIDCLoginError, match="missing or malformed"):
         login.request_github_identity_token({
@@ -137,7 +137,7 @@ def test_github_identity_response_rejects_non_bearer_token_before_return(monkeyp
 
 def test_docker_exchange_rejects_invalid_access_token(monkeypatch):
     install_fake_https(monkeypatch, Response({
-        "access_token": "token\\n::warning::injected-workflow-command"
+        "access_token": "token\n::warning::injected-workflow-command"
     }))
     with pytest.raises(login.OIDCLoginError, match="missing or malformed"):
         login.exchange_docker_token("github-identity-token", "connection-id")
