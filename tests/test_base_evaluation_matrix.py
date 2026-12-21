@@ -193,8 +193,10 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     # unless this is the protected main ref.
     dhi_jobs = _dhi_jobs(dhi_workflow)
     assert dhi_jobs == EXPECTED_DHI_PACKAGE_MANAGERS
-    for slug in ("docker-hardened-dev", "docker-hardened-alpine"):
-        job_id = slug.replace("-", "_")
+    for slug, job_id in (
+        ("docker-hardened-dev", "dhi_debian"),
+        ("docker-hardened-alpine", "dhi_alpine"),
+    ):
         job_block = dhi_workflow.split(f"  {job_id}:\n", 1)[1].split("\n  ", 1)[0]
         assert "refs/heads/main" in job_block
         assert "id-token: write" in job_block

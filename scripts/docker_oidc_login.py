@@ -133,9 +133,9 @@ def request_github_identity_token(environ: dict[str, str] | None = None) -> str:
 
 
 def exchange_docker_token(identity_token: str, connection_id: str) -> str:
-    identity_token = _validated_bearer_token(identity_token, "GitHub OIDC identity token")
-    if not connection_id:
+    if not identity_token or not connection_id:
         raise OIDCLoginError("Docker OIDC exchange requires an identity token and connection ID")
+    identity_token = _validated_bearer_token(identity_token, "GitHub OIDC identity token")
     form = urlencode({
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
         "subject_token_type": "urn:ietf:params:oauth:token-type:id_token",
