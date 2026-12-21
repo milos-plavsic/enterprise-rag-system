@@ -9,6 +9,7 @@ from scripts.evaluate_release_findings import (
     evaluate as evaluate_impl,
     input_evidence_sha256,
     release_vex,
+    _sbom_package_purls,
 )
 from scripts.extract_chainguard_sbom import (
     CHAINGUARD_CERTIFICATE_IDENTITY,
@@ -133,13 +134,14 @@ def test_glibc_catopen_disposition_discloses_vendor_pending_fix_and_exact_adviso
 
 def sbom():
     runtime_packages = [
-        ("python-3.15-runtime", PYTHON_VERSION),
-        ("openssl-4.0-libcrypto", "4.0.4-r4"),
-        ("openssl-4.0-libssl", "4.0.4-r4"),
-        ("sqlite-libs", "3.55.0-r0"),
-        ("ca-certificates-bundle", "20261118-r0"),
-        ("glibc-2.44", "2.44-r35"),
-        ("glibc-2.44-locale-posix", "2.44-r35"),
+        ("python-3.15-runtime", PYTHON_VERSION, "python-3.15"),
+        ("openssl-4.0-libcrypto", "4.0.4-r4", "openssl-4.0"),
+        ("openssl-4.0-libssl", "4.0.4-r4", "openssl-4.0"),
+        ("sqlite-libs", "3.55.0-r0", "sqlite"),
+        ("ca-certificates-bundle", "20261118-r0", "ca-certificates"),
+        ("glibc-2.44", "2.44-r35", None),
+        ("glibc-2.44-locale-posix", "2.44-r35", "glibc-2.44"),
+        ("libstdc++", "16.2.0-r5", "gcc"),
     ]
     return {
         "spdxVersion": "SPDX-2.3",
@@ -150,10 +152,14 @@ def sbom():
                 "externalRefs": [{
                     "referenceCategory": "PACKAGE-MANAGER",
                     "referenceType": "purl",
-                    "referenceLocator": f"pkg:apk/wolfi/{name}@{version}?arch=x86_64",
+                    "referenceLocator": (
+                        f"pkg:apk/wolfi/{name.replace('+', '%2B')}@{version}"
+                        "?arch=x86_64&distro=wolfi-20230201"
+                        + (f"&upstream={upstream}" if upstream else "")
+                    ),
                 }],
             }
-            for name, version in runtime_packages
+            for name, version, upstream in runtime_packages
         ],
     }
 
@@ -462,10 +468,18 @@ def test_sbom_must_bind_exact_runtime_package_versions(package):
 def test_sbom_purl_must_match_exact_spdx_package_identity():
     broken = sbom()
     broken["packages"][0]["externalRefs"][0]["referenceLocator"] = (
-        "pkg:apk/wolfi/python-3.15-runtime@3.15.2_git20261211-r0?arch=x86_64"
+        "pkg:apk/wolfi/python-3.15-runtime@3.15.2_git20261211-r0?arch=x86_64&distro=wolfi-20230201&upstream=python-3.15"
     )
     with pytest.raises(ValueError, match="PURL does not match package identity"):
         evaluate_release(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
+
+
+def test_sbom_accepts_wolfi_distro_upstream_and_encoded_names():
+    purls = _sbom_package_purls(sbom())
+    assert purls[("libstdc++", "16.2.0-r5")] == (
+        "pkg:apk/wolfi/libstdc%2B%2B@16.2.0-r5"
+        "?arch=x86_64&distro=wolfi-20230201&upstream=gcc"
+    )
 
 
 def test_sbom_missing_runtime_package_purl_fails_closed():
