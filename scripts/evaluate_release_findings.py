@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 
 if __package__:
     from .strict_json import loads as strict_json_loads
@@ -29,7 +29,7 @@ else:
 
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-SPDX_APK_PURL = re.compile(r"pkg:apk/wolfi/([A-Za-z0-9._+-]+)@([^?]+)\?(.+)\Z")
+SPDX_APK_PURL = re.compile(r"pkg:apk/wolfi/([^/@?]+)@([^?]+)\?(.+)\Z")
 PACKAGE_TYPES = {"apk", "wolfi"}
 # The policy describes the package-manager family. Grype and Trivy can label
 # APK-family entries as apk, alpine, or wolfi; only these reviewed aliases are
@@ -63,7 +63,7 @@ def _sbom_packages(sbom: dict) -> set[tuple[str, str]]:
 
 
 def _sbom_package_purls(sbom: dict) -> dict[tuple[str, str], str]:
-    """Map package identity to its exact, architecture-qualified SPDX PURL."""
+    """Map package identity to its exact SPDX PURL after strict Wolfi validation."""
     packages = sbom.get("packages")
     if not isinstance(packages, list) or not packages:
         raise ValueError("SPDX SBOM packages missing")
@@ -87,19 +87,37 @@ def _sbom_package_purls(sbom: dict) -> dict[tuple[str, str], str]:
             match = SPDX_APK_PURL.fullmatch(locator)
             if match is None:
                 raise ValueError("SPDX package PURL is malformed")
+            encoded_name, version, encoded_qualifiers = match.groups()
+            component_pattern = re.compile(r"(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+")
+            if component_pattern.fullmatch(encoded_name) is None:
+                raise ValueError("SPDX package PURL name encoding is malformed")
             try:
-                qualifier_pairs = parse_qsl(match.group(3), keep_blank_values=True, strict_parsing=True)
-            except ValueError as exc:
-                raise ValueError("SPDX package PURL qualifiers are malformed") from exc
+                package_name = unquote(encoded_name, errors="strict")
+                qualifier_pairs = parse_qsl(
+                    encoded_qualifiers,
+                    keep_blank_values=True,
+                    strict_parsing=True,
+                    encoding="utf-8",
+                    errors="strict",
+                )
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise ValueError("SPDX package PURL encoding or qualifiers are malformed") from exc
             qualifiers = dict(qualifier_pairs)
+            distro = qualifiers.get("distro")
+            upstream = qualifiers.get("upstream")
             if (
                 len(qualifier_pairs) != len(qualifiers)
-                or set(qualifiers) - {"arch", "distro"}
+                or set(qualifiers) - {"arch", "distro", "upstream"}
                 or qualifiers.get("arch") != "x86_64"
-                or ("distro" in qualifiers and not qualifiers["distro"].startswith("wolfi"))
+                or not isinstance(distro, str)
+                or re.fullmatch(r"wolfi-[0-9]{8}", distro) is None
+                or (
+                    upstream is not None
+                    and re.fullmatch(r"[A-Za-z0-9._+-]+", upstream) is None
+                )
             ):
                 raise ValueError("SPDX package PURL has unreviewed architecture or qualifiers")
-            identity = (match.group(1), match.group(2))
+            identity = (package_name, version)
             if (
                 ref.get("referenceCategory") != "PACKAGE-MANAGER"
                 or package.get("name") != identity[0]
@@ -110,7 +128,6 @@ def _sbom_package_purls(sbom: dict) -> dict[tuple[str, str], str]:
                 raise ValueError("duplicate SPDX package PURL identity")
             result[identity] = locator
     return result
-
 
 def validate_chainguard_base_image_sbom(
     policy: dict,
