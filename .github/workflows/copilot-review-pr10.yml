@@ -1,0 +1,132 @@
+name: Copilot independent security review (PR 10)
+
+on:
+  push:
+    branches:
+      - fix/smoke-idp-tls-minimum
+
+permissions:
+  contents: read
+  copilot-requests: write
+
+concurrency:
+  group: copilot-pr10-review-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: Review exact PR head with Copilot CLI
+    if: github.repository == 'milos-plavsic/enterprise-rag-system'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      copilot-requests: write
+    steps:
+      - name: Checkout exact pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Set up Node.js for Copilot CLI
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+
+      - name: Install pinned Copilot CLI
+        run: |
+          set -euo pipefail
+          npm install --global @github/copilot@1.0.129
+          copilot --version
+
+      - name: Verify reviewed commit and run independent review
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ github.sha }}
+          EXPECTED_BASE: 5d2660b8b56ae2f2f1139b310075531f5e53307a
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test "$GITHUB_REF" = "refs/heads/fix/smoke-idp-tls-minimum"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+
+          git fetch --no-tags origin main
+          ACTUAL_BASE="$(git rev-parse origin/main)"
+          if [ "$ACTUAL_BASE" != "$EXPECTED_BASE" ]; then
+            echo "::error::Base branch changed. Expected $EXPECTED_BASE, got $ACTUAL_BASE"
+            exit 1
+          fi
+
+          echo "Reviewing PR #10 head: $EXPECTED_HEAD"
+          echo "Against base: $EXPECTED_BASE"
+          echo "Changed-file summary:"
+          git diff --stat "$EXPECTED_BASE...$EXPECTED_HEAD"
+
+          PROMPT="$(cat <<'PROMPT'
+          Act as an independent, adversarial security and production-readiness reviewer of pull request #10 in this repository.
+
+          Exact reviewed HEAD: ${EXPECTED_HEAD}
+          Exact base commit: ${EXPECTED_BASE}
+          Review the complete change set between the base and HEAD, not merely the latest commit. First enumerate all changed paths and the diff summary. Then inspect the full diffs and relevant surrounding implementation, tests, configuration and callers. Use read-only git inspection only.
+
+          Review scope:
+          - Authentication, authorization, tenant isolation, session handling, cryptography and TLS minimum-version enforcement.
+          - Keycloak identity-provider configuration and signing-key rollover behavior.
+          - Docker build trust boundaries, PR-versus-main workflow permissions, DHI OIDC, credential lifetime and secret exposure.
+          - OCI manifest/config/layer digest verification, platform identity, archive parsing, Buildx metadata and artifact integrity.
+          - SBOM completeness, provenance, Grype/Trivy reconciliation, OpenVEX schema validity, component/PURL matching and fail-closed policy behavior.
+          - The CVE-2026-146837 not_affected disposition: verify that the claimed reachability evidence actually supports the policy conclusion, and identify assumptions or missing proof.
+          - Python-version matrix, dependency/security checks, branch-protection policy implementation and validator edge cases.
+          - Reference-lab determinism, isolation, browser authorization assertions, recovery behavior, flaky tests and missing regression cases.
+          - Error handling, concurrency/race conditions, unsafe defaults, logging of sensitive data and operational failure modes.
+
+          Do not trust the PR description, comments, prior reviews or policy prose as proof. Verify claims against implementation and tests. Distinguish confirmed defects from questions or defense-in-depth suggestions. Do not invent issues from speculative scenarios.
+
+          For every confirmed finding provide:
+          1. Severity: CRITICAL, HIGH, MEDIUM or LOW.
+          2. Exact file path and line range at this HEAD.
+          3. Concrete code/configuration evidence.
+          4. Trigger or attack/failure scenario and realistic impact.
+          5. Why existing controls/tests do not prevent it.
+          6. A technically precise remediation.
+
+          Inspect all changed paths, prioritizing high-risk implementation and workflow files. If the review cannot cover a path or a proof obligation, say so explicitly. Do not modify files, create patches, run repository code, install dependencies, execute tests/builds, or use network access. This is a review-only task.
+
+          End with:
+          - Exact HEAD and base SHAs reviewed.
+          - Number of changed files inspected and any not inspected.
+          - Findings grouped by severity.
+          - Verification gaps and false-positive/uncertain items separated from confirmed findings.
+          - Verdict: PASS only if there are no confirmed actionable findings and no material review-coverage gap; otherwise FAIL.
+          PROMPT
+          )"
+
+          copilot -p "$PROMPT" -s \
+            --allow-tool='shell(git diff:*)' \
+            --allow-tool='shell(git show:*)' \
+            --allow-tool='shell(git log:*)' \
+            2>&1 | tee copilot-review.md
+
+          test -s copilot-review.md
+
+          {
+            echo "## Copilot independent security review"
+            echo
+            echo "- PR: #10"
+            echo "- Head: `$EXPECTED_HEAD`"
+            echo "- Base: `$EXPECTED_BASE`"
+            echo
+            cat copilot-review.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Preserve Copilot review report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: copilot-pr10-review-${{ github.sha }}
+          path: copilot-review.md
+          if-no-files-found: warn
+          retention-days: 14
