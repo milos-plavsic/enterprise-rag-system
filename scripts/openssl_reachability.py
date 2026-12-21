@@ -53,11 +53,11 @@ def distribution_absent(name: str) -> bool:
 
 
 def ssl_get_server_certificate_absent(source_text: str) -> bool:
-    """Conservatively reject any statically visible reference to the unsafe SSL API.
+    """Conservatively reject executable references to the unsafe SSL API.
 
     A function reference is security-relevant even when assigned to another
-    name before invocation. Dynamic getattr keys are also rejected because a
-    source-only scan cannot prove which API they resolve to.
+    name before invocation. Dynamic lookups against the ssl module are rejected
+    when their target cannot be established statically.
     """
     try:
         tree = ast.parse(source_text)
@@ -65,20 +65,73 @@ def ssl_get_server_certificate_absent(source_text: str) -> bool:
         # Fail closed if an unparseable source file mentions the API.
         return "get_server_certificate" not in source_text
 
-    # Also catches string-based lookups such as vars(ssl)["get_server_certificate"]
-    # and keeps computed/obfuscated spellings from being treated as proof of absence.
-    if "get_server_certificate" in source_text:
+    nodes = list(ast.walk(tree))
+    module_aliases = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            module_aliases.update(
+                alias.asname or alias.name.split(".", 1)[0]
+                for alias in node.names
+                if alias.name == "ssl" or alias.name.startswith("ssl.")
+            )
+        elif isinstance(node, ast.ImportFrom) and node.module == "ssl":
+            if any(alias.name in {"get_server_certificate", "*"} for alias in node.names):
+                return False
+
+    # Track simple module aliases such as "tls = ssl" and "provider = tls".
+    for _ in range(len(nodes)):
+        changed = False
+        for node in nodes:
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
+                if node.value.id in module_aliases:
+                    for target in node.targets:
+                        if isinstance(target, ast.Name) and target.id not in module_aliases:
+                            module_aliases.add(target.id)
+                            changed = True
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in module_aliases
+                and node.target.id not in module_aliases
+            ):
+                module_aliases.add(node.target.id)
+                changed = True
+        if not changed:
+            break
+
+    def is_ssl_namespace(expression: ast.AST) -> bool:
+        if isinstance(expression, ast.Name):
+            return expression.id in module_aliases
+        if isinstance(expression, ast.Attribute) and expression.attr == "__dict__":
+            return is_ssl_namespace(expression.value)
+        if (
+            isinstance(expression, ast.Call)
+            and isinstance(expression.func, ast.Name)
+            and expression.func.id == "vars"
+            and expression.args
+        ):
+            return is_ssl_namespace(expression.args[0])
         return False
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Attribute) and node.attr == "get_server_certificate":
             # Catch references as values (getter = ssl.get_server_certificate),
             # not only direct calls (ssl.get_server_certificate(...)).
             return False
-        if isinstance(node, ast.ImportFrom) and node.module == "ssl":
-            if any(alias.name in {"get_server_certificate", "*"} for alias in node.names):
+        if isinstance(node, ast.Subscript):
+            key = node.slice
+            if isinstance(key, ast.Constant) and key.value == "get_server_certificate":
+                # Catch vars(ssl)["get_server_certificate"] and ssl.__dict__[...].
                 return False
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr":
+            if is_ssl_namespace(node.value) and not (
+                isinstance(key, ast.Constant) and isinstance(key.value, str)
+            ):
+                return False
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if isinstance(function, ast.Name) and function.id == "getattr":
             # A non-literal attribute name could resolve to the forbidden API.
             if len(node.args) < 2:
                 return False
@@ -87,6 +140,23 @@ def ssl_get_server_certificate_absent(source_text: str) -> bool:
                 return False
             if attribute.value == "get_server_certificate":
                 return False
+        if isinstance(function, ast.Attribute):
+            if function.attr == "__getattribute__" and is_ssl_namespace(function.value):
+                if not node.args or not (
+                    isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    return False
+                if node.args[0].value == "get_server_certificate":
+                    return False
+            if function.attr == "get" and is_ssl_namespace(function.value):
+                if not node.args or not (
+                    isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    return False
+                if node.args[0].value == "get_server_certificate":
+                    return False
     return True
 
 def source_tree_avoids_ssl_get_server_certificate(root: Path) -> bool:
