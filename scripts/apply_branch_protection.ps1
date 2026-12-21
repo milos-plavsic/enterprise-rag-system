@@ -251,6 +251,142 @@ function Assert-NoActors {
     }
 }
 
+function Get-OptionalEnabledBooleanControl {
+    param(
+        [Parameter(Mandatory = $true)] [object]$Object,
+        [Parameter(Mandatory = $true)] [string]$Name,
+        [Parameter(Mandatory = $true)] [string]$Context
+    )
+    $Property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $Property) {
+        return $null
+    }
+    if ($null -eq $Property.Value) {
+        throw "Pre-update safety check unverified: $Context.$Name is null."
+    }
+    $Enabled = Get-RequiredPropertyValue $Property.Value "enabled" "$Context.$Name"
+    if ($Enabled -isnot [bool]) {
+        throw "Pre-update safety check unverified: $Context.$Name.enabled is not Boolean."
+    }
+    return $Enabled
+}
+
+function Assert-PolicyDoesNotWeakenExistingProtection {
+    param(
+        [Parameter(Mandatory = $true)] [object]$Expected,
+        [Parameter(Mandatory = $true)] [object]$Current
+    )
+
+    # Do not PUT a replacement policy until the complete current protection
+    # document has been read and checked for stronger controls that the
+    # canonical request would otherwise overwrite.
+    $CurrentReviews = Get-OptionalPropertyValue $Current "required_pull_request_reviews"
+    if ($null -ne $CurrentReviews) {
+        $ExpectedReviews = $Expected.required_pull_request_reviews
+
+        $CurrentApprovalProperty = $CurrentReviews.PSObject.Properties["required_approving_review_count"]
+        if ($null -ne $CurrentApprovalProperty) {
+            $CurrentApprovalCount = $CurrentApprovalProperty.Value
+            if (($CurrentApprovalCount -isnot [int] -and $CurrentApprovalCount -isnot [long]) -or $CurrentApprovalCount -lt 0) {
+                throw "Pre-update safety check unverified: current approving-review count is invalid."
+            }
+            if ($CurrentApprovalCount -gt [int]$ExpectedReviews.required_approving_review_count) {
+                throw "Pre-update safety check refused: current main requires more approving reviews than the canonical policy."
+            }
+        }
+
+        foreach ($ReviewControl in @(
+            @{ Name = "require_code_owner_reviews"; StricterValue = $true },
+            @{ Name = "dismiss_stale_reviews"; StricterValue = $true },
+            @{ Name = "require_last_push_approval"; StricterValue = $true }
+        )) {
+            $CurrentValue = Get-OptionalPropertyValue $CurrentReviews $ReviewControl.Name
+            $ExpectedValue = Get-OptionalPropertyValue $ExpectedReviews $ReviewControl.Name
+            if ($null -ne $CurrentValue -and $CurrentValue -isnot [bool]) {
+                throw "Pre-update safety check unverified: current review control $($ReviewControl.Name) is not Boolean."
+            }
+            if ($CurrentValue -eq $ReviewControl.StricterValue -and $ExpectedValue -ne $ReviewControl.StricterValue) {
+                throw "Pre-update safety check refused: canonical policy would weaken required_pull_request_reviews.$($ReviewControl.Name)."
+            }
+        }
+
+        # Existing restrictions on who may dismiss reviews are not cleared.
+        Assert-NoActors "current dismissal restrictions" (Get-OptionalPropertyValue $CurrentReviews "dismissal_restrictions")
+    }
+
+    $RootControls = @(
+        @{ Name = "enforce_admins"; StricterValue = $true },
+        @{ Name = "required_linear_history"; StricterValue = $true },
+        @{ Name = "allow_force_pushes"; StricterValue = $false },
+        @{ Name = "allow_deletions"; StricterValue = $false },
+        @{ Name = "block_creations"; StricterValue = $true },
+        @{ Name = "required_conversation_resolution"; StricterValue = $true },
+        @{ Name = "lock_branch"; StricterValue = $true },
+        @{ Name = "allow_fork_syncing"; StricterValue = $false }
+    )
+    foreach ($Control in $RootControls) {
+        $CurrentValue = Get-OptionalEnabledBooleanControl $Current $Control.Name "current branch protection"
+        $ExpectedValue = [bool](Get-OptionalPropertyValue $Expected $Control.Name)
+        if ($null -ne $CurrentValue -and $CurrentValue -eq $Control.StricterValue -and
+            $ExpectedValue -ne $Control.StricterValue) {
+            throw "Pre-update safety check refused: canonical policy would weaken $($Control.Name)."
+        }
+    }
+
+    # Non-null push restrictions can limit who may push to main. The canonical
+    # null policy must not erase an existing allow-list.
+    $CurrentRestrictions = Get-OptionalPropertyValue $Current "restrictions"
+    if ($null -ne $CurrentRestrictions) {
+        foreach ($ActorType in @("users", "teams", "apps")) {
+            $Property = $CurrentRestrictions.PSObject.Properties[$ActorType]
+            if ($null -ne $Property -and @($Property.Value).Count -gt 0) {
+                throw "Pre-update safety check refused: current push restrictions contain $ActorType and would be removed."
+            }
+        }
+    }
+
+    # Existing status checks may only be removed when they are the known
+    # protected-main-only DHI dev context. That job is skipped on PR refs and is
+    # not evidence of a pre-merge control. Unknown existing checks are retained
+    # by refusing the update until the canonical contract is reviewed.
+    $CurrentStatusChecks = Get-OptionalPropertyValue $Current "required_status_checks"
+    if ($null -ne $CurrentStatusChecks) {
+        $CurrentEntriesProperty = $CurrentStatusChecks.PSObject.Properties["checks"]
+        if ($null -ne $CurrentEntriesProperty -and $null -ne $CurrentEntriesProperty.Value) {
+            $CurrentEntries = @($CurrentEntriesProperty.Value)
+        }
+        else {
+            $CurrentEntries = @()
+            $LegacyContextsProperty = $CurrentStatusChecks.PSObject.Properties["contexts"]
+            if ($null -ne $LegacyContextsProperty) {
+                foreach ($Context in @($LegacyContextsProperty.Value)) {
+                    $CurrentEntries += [pscustomobject]@{ context = [string]$Context; app_id = $null }
+                }
+            }
+        }
+
+        $ExpectedPairs = @(
+            Get-ValidatedStatusCheckKeys $Expected.required_status_checks.checks "canonical required status checks" |
+                Sort-Object -CaseSensitive
+        )
+        if ($CurrentEntries.Count -gt 0) {
+            $CurrentPairs = @(Get-ValidatedStatusCheckKeys $CurrentEntries "current required status checks")
+            foreach ($Pair in $CurrentPairs) {
+                if ($Pair -notin $ExpectedPairs -and $Pair -ne "Evaluate docker-hardened-dev|15368") {
+                    throw "Pre-update safety check refused: current required status check '$Pair' is not represented in the canonical policy."
+                }
+            }
+        }
+
+        $CurrentStrict = Get-OptionalPropertyValue $CurrentStatusChecks "strict"
+        if ($null -ne $CurrentStrict -and $CurrentStrict -isnot [bool]) {
+            throw "Pre-update safety check unverified: current required_status_checks.strict is not Boolean."
+        }
+        if ($CurrentStrict -eq $true -and $Expected.required_status_checks.strict -ne $true) {
+            throw "Pre-update safety check refused: canonical policy would disable strict/up-to-date checks."
+        }
+    }
+}
 function Assert-BranchProtectionMatchesPolicy {
     param(
         [Parameter(Mandatory = $true)] [object]$Expected,
@@ -372,6 +508,67 @@ if ($SelfTest) {
     $BranchFixture = [pscustomobject]@{ protected = $true }
 
     Assert-BranchProtectionMatchesPolicy $Expected $Fixture $BranchFixture
+    Assert-PolicyDoesNotWeakenExistingProtection $Expected $Fixture
+
+    $StricterApprovalFixture = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $StricterApprovalFixture.required_pull_request_reviews.required_approving_review_count = 2
+    $Rejected = $false
+    try {
+        Assert-PolicyDoesNotWeakenExistingProtection $Expected $StricterApprovalFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: pre-update guard accepted a reduction in required approving reviews."
+    }
+
+    $CodeOwnerFixture = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $CodeOwnerFixture.required_pull_request_reviews.require_code_owner_reviews = $true
+    $Rejected = $false
+    try {
+        Assert-PolicyDoesNotWeakenExistingProtection $Expected $CodeOwnerFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: pre-update guard accepted removal of required code-owner reviews."
+    }
+
+    $PushRestrictionFixture = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $PushRestrictionFixture.restrictions = [pscustomobject]@{ users = @("release-manager"); teams = @(); apps = @() }
+    $Rejected = $false
+    try {
+        Assert-PolicyDoesNotWeakenExistingProtection $Expected $PushRestrictionFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: pre-update guard accepted removal of a push restriction."
+    }
+
+    $ExtraCheckFixture = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $ExtraCheckFixture.required_status_checks.checks = @($ExtraCheckFixture.required_status_checks.checks) + @(
+        [pscustomobject]@{ context = "unreviewed-extra-check"; app_id = 15368 }
+    )
+    $Rejected = $false
+    try {
+        Assert-PolicyDoesNotWeakenExistingProtection $Expected $ExtraCheckFixture
+    }
+    catch {
+        $Rejected = $true
+    }
+    if (-not $Rejected) {
+        throw "Self-test failed: pre-update guard accepted removal of an unknown required status check."
+    }
+
+    $KnownDhiCheckFixture = $Fixture | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+    $KnownDhiCheckFixture.required_status_checks.checks = @($KnownDhiCheckFixture.required_status_checks.checks) + @(
+        [pscustomobject]@{ context = "Evaluate docker-hardened-dev"; app_id = 15368 }
+    )
+    Assert-PolicyDoesNotWeakenExistingProtection $Expected $KnownDhiCheckFixture
 
     $PolicyCases = @(
         @{ Name = "policy_strict_false"; Apply = { param($x) $x.required_status_checks.strict = $false } },
@@ -617,6 +814,13 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 if ($LASTEXITCODE -ne 0) {
     throw "GitHub CLI is not authenticated for github.com."
 }
+
+$BeforeRaw = & gh api -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2026-03-10" "repos/$Repo/branches/$Branch/protection"
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not inspect current branch protection. No update was attempted."
+}
+$Before = $BeforeRaw | ConvertFrom-Json
+Assert-PolicyDoesNotWeakenExistingProtection $Expected $Before
 
 if (-not $VerifyOnly) {
     Write-Host "Applying canonical protection policy to $Repo/$Branch..."
