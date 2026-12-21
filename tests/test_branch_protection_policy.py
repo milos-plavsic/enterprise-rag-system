@@ -115,6 +115,5 @@ def test_canonical_policy_cannot_weaken_branch_protection_controls() -> None:
 def test_private_dhi_evaluations_are_main_only_not_pr_required_checks() -> None:
     workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
     for context in ("Evaluate docker-hardened-dev", "Evaluate docker-hardened-alpine"):
-        job_block = workflow.split(f"name: {context}", maxsplit=1)[1].split("\n  ", maxsplit=1)[0]
-        assert "if: github.ref == 'refs/heads/main'" in job_block
+        assert f"name: {context}\n    if: github.ref == 'refs/heads/main'" in workflow
         assert context not in EXPECTED_CHECKS
