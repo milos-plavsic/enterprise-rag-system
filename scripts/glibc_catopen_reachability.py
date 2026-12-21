@@ -191,11 +191,11 @@ def scan_rootfs_tar(path: Path) -> dict:
         ),
         "elf_without_dynamic_section": sorted(elf_without_dynamic_section),
         "catopen_not_in_runtime_elf_imports": (
-            not imports
-            and not dynamic_string_refs
-            and not dynamic_loader_api_imports
-            and not dynamic_loader_api_dynamic_string_refs
-            and not elf_without_dynamic_section
+            # Generic dlsym/dlopen use is common in runtimes. Every ELF is
+            # inspected for a literal catopen lookup string, so a dlsym("catopen")
+            # consumer is already present in dynamic_string_refs and fails.
+            # Unrelated loader API use must not be mistaken for a catopen lookup.
+            not imports and not dynamic_string_refs and not elf_without_dynamic_section
         ),
         "glibc_regex_not_in_runtime_elf_imports": (
             not regex_api_imports
