@@ -193,12 +193,13 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     # unless this is the protected main ref.
     dhi_jobs = _dhi_jobs(dhi_workflow)
     assert dhi_jobs == EXPECTED_DHI_PACKAGE_MANAGERS
+    assert set(dhi_jobs) == {"docker-hardened-dev", "docker-hardened-alpine"}
     for slug, job_id in (
         ("docker-hardened-dev", "dhi_debian"),
         ("docker-hardened-alpine", "dhi_alpine"),
     ):
         job_match = re.search(
-            rf"(?ms)^  {job_id}:\n(.*?)(?=^  [a-z0-9_]+:\n|\\Z)",
+            rf"(?ms)^  {job_id}:\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",
             dhi_workflow,
         )
         assert job_match is not None
