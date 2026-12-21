@@ -8,15 +8,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "base-evaluation.yml"
+DHI_WORKFLOW = ROOT / ".github" / "workflows" / "dhi-evaluation.yml"
 POLICY = ROOT / "security" / "main-branch-protection.json"
+
+EXPECTED_DHI_PACKAGE_MANAGERS = {
+    "docker-hardened-dev": "dpkg",
+    "docker-hardened-alpine": "apk",
+}
 
 EXPECTED_PACKAGE_MANAGERS = {
     "alpine-current": "apk",
     "python-alpine-3.25": "apk",
     "debian-bookworm": "dpkg",
     "debian-trixie": "dpkg",
-    "docker-hardened-dev": "dpkg",
-    "docker-hardened-alpine": "apk",
     "chainguard-dev": "apk",
 }
 
@@ -67,9 +71,11 @@ def test_matrix_candidates_match_required_check_policy() -> None:
         if item["context"].startswith("Evaluate ")
     }
 
+    dhi_candidates = _matrix_candidates(DHI_WORKFLOW.read_text(encoding="utf-8"))
     assert set(candidates) == set(EXPECTED_PACKAGE_MANAGERS)
-    # python-alpine-3.25 is an exploratory comparison, not a required gate.
-    required_candidates = set(candidates) - {"python-alpine-3.25"}
+    assert dhi_candidates == EXPECTED_DHI_PACKAGE_MANAGERS
+    # python-alpine-3.25 is exploratory; all other candidates remain required.
+    required_candidates = (set(candidates) - {"python-alpine-3.25"}) | set(dhi_candidates)
     assert required == {f"Evaluate {name}" for name in required_candidates}
     for check in policy["required_status_checks"]["checks"]:
         if check["context"].startswith("Evaluate "):
@@ -154,6 +160,7 @@ def test_pull_request_base_evaluation_never_receives_registry_secrets() -> None:
 
 def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
+    dhi_workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
     required = {
         item["context"]
@@ -161,21 +168,23 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
         if item["context"].startswith("Evaluate ")
     }
 
-    # The matrix names remain stable so GitHub's required check contexts do not drift.
-    assert "Evaluate docker-hardened-dev" in required
-    assert "Evaluate docker-hardened-alpine" in required
-    assert "push:" in workflow and "branches: [main]" in workflow
-    job_definition = workflow.split("  evaluate:", 1)[1].split("    steps:", 1)[0]
-    assert "if:" not in job_definition, "matrix context is unavailable in a job-level if"
-    assert "Record why private DHI evaluation is skipped on pull requests" in workflow
-    assert "github.ref == 'refs/heads/main'" in workflow
-    assert "workflow_dispatch:" in workflow
-    assert "github.ref == 'refs/heads/main'" in workflow
-    assert "steps.build.outcome == 'success'" in workflow
+    # Public PR-controlled builds must never receive OIDC capability.
+    assert "id-token: write" not in workflow
+    assert "scripts/docker_oidc_login.py" not in workflow
+    assert "docker-hardened-dev" not in _matrix_candidates(workflow)
+    assert "docker-hardened-alpine" not in _matrix_candidates(workflow)
 
-
+    # Private DHI jobs are skipped entirely unless this is protected main.
+    dhi_job = dhi_workflow.split("  evaluate:", 1)[1].split("    steps:", 1)[0]
+    assert "refs/heads/main" in dhi_job
+    assert "id-token: write" in dhi_job
+    assert "pull_request:" in dhi_workflow
+    assert "push:" in dhi_workflow and "branches: [main]" in dhi_workflow
+    assert "workflow_dispatch:" in dhi_workflow
+    assert {"Evaluate docker-hardened-dev", "Evaluate docker-hardened-alpine"} <= required
 def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
+    public_workflow = WORKFLOW.read_text(encoding="utf-8")
     assert "id-token: write" in workflow
     assert "permissions:" in workflow
     assert "vars.DOCKER_ORG" in workflow
@@ -186,10 +195,20 @@ def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None
     assert "secrets." not in workflow
     assert "REGISTRY_TOKEN" not in workflow
     assert "DOCKERHUB_TOKEN" not in workflow
+    assert "id-token: write" not in public_workflow
 
 
+def test_dhi_token_is_removed_immediately_after_pulls_before_local_build() -> None:
+    workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
+    pull = workflow.index("name: Pull and pin both DHI bases")
+    cleanup = workflow.index("name: Remove the ephemeral DHI registry credential")
+    build = workflow.index("name: Resolve candidate and record build outcome")
+    assert pull < cleanup < build
+    build_step = workflow[build:workflow.index("name: Record runtime compatibility", build)]
+    assert "DOCKER_CONFIG:" not in build_step
+    assert "--pull=false" in build_step
 def test_dhi_bases_are_pulled_and_digest_pinned_before_candidate_build() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
     pull = workflow.index("name: Pull and pin both DHI bases")
     build = workflow.index("name: Resolve candidate and record build outcome")
     assert pull < build

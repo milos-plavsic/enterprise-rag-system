@@ -118,6 +118,15 @@ def policy():
     return json.loads((ROOT / "security/chainguard-python-runtime.json").read_text())
 
 
+def test_glibc_catopen_disposition_discloses_vendor_pending_fix_and_exact_advisories():
+    scope = next(item for item in policy()["not_affected_cves"] if item["id"] == "CVE-2026-146837")
+    assert "pending upstream fix" in scope["evidence"].lower()
+    assert "not a package-level fix claim" in scope["evidence"].lower()
+    reviewed = set(policy()["reviewed_against"])
+    assert "https://www.cve.org/CVERecord?id=CVE-2026-146837" in reviewed
+    assert "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0035;hb=HEAD" in reviewed
+    assert "https://advisories.cgr.dev/chainguard/v3/osv/CGA-xmhc-x696-2775.json" in reviewed
+
 def sbom():
     return {
         "spdxVersion": "SPDX-2.3",

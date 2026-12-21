@@ -83,6 +83,7 @@ def test_github_identity_request_uses_docker_audience_and_validated_https_host(m
         "http://pipelines.actions.githubusercontent.com/_apis/oidc",
         "https://attacker.example/_apis/oidc",
         "https://pipelines.actions.githubusercontent.com.evil.example/_apis/oidc",
+        "https://evil.actions.githubusercontent.com/_apis/oidc",
         "https://pipelines.actions.githubusercontent.com:8443/_apis/oidc",
         "https://user@pipelines.actions.githubusercontent.com/_apis/oidc",
     ],
@@ -122,6 +123,24 @@ def test_docker_exchange_uses_required_token_exchange_grant_and_fixed_endpoint(m
     assert headers["Accept"] == "application/json"
     assert connection.closed is True
 
+
+def test_github_identity_response_rejects_non_bearer_token_before_return(monkeypatch):
+    install_fake_https(monkeypatch, Response({
+        "value": "token\\n::warning::injected-workflow-command"
+    }))
+    with pytest.raises(login.OIDCLoginError, match="missing or malformed"):
+        login.request_github_identity_token({
+            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://pipelines.actions.githubusercontent.com/_apis/oidc",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "github-request-token",
+        })
+
+
+def test_docker_exchange_rejects_invalid_access_token(monkeypatch):
+    install_fake_https(monkeypatch, Response({
+        "access_token": "token\\n::warning::injected-workflow-command"
+    }))
+    with pytest.raises(login.OIDCLoginError, match="missing or malformed"):
+        login.exchange_docker_token("github-identity-token", "connection-id")
 
 def test_docker_exchange_rejects_missing_identity_or_connection():
     with pytest.raises(login.OIDCLoginError, match="identity token and connection ID"):

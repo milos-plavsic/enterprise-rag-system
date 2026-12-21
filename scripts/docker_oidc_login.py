@@ -20,6 +20,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 AUDIENCE = "https://identity.docker.com"
 EXCHANGE_URL = "https://identity.docker.com/oauth/token"
 MAX_RESPONSE_BYTES = 65_536
+MAX_TOKEN_LENGTH = 16_384
+BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+={0,}\\Z")
 
 
 class OIDCLoginError(RuntimeError):
@@ -56,12 +58,7 @@ def _https_json_request(
     except ValueError:
         raise OIDCLoginError("OIDC endpoint URL contains an invalid port") from None
 
-    github_host_ok = (
-        github_actions_host
-        and host.endswith(".actions.githubusercontent.com")
-        and host.count(".") == 3
-        and re.fullmatch(r"[a-z0-9-]+\.actions\.githubusercontent\.com", host) is not None
-    )
+    github_host_ok = github_actions_host and host == "pipelines.actions.githubusercontent.com"
     fixed_host_ok = allowed_host is not None and host == allowed_host
     if (
         parsed.scheme != "https"
@@ -96,12 +93,25 @@ def _https_json_request(
     finally:
         connection.close()
 
+def _validated_bearer_token(value: object, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or len(value) > MAX_TOKEN_LENGTH
+        or BEARER_TOKEN.fullmatch(value) is None
+    ):
+        raise OIDCLoginError(f"{label} is missing or malformed")
+    return value
+
 def request_github_identity_token(environ: dict[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
     request_url = env.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
-    request_token = env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
-    if not request_url or not request_token:
+    if not request_url:
         raise OIDCLoginError("GitHub Actions OIDC request context is unavailable")
+    request_token = _validated_bearer_token(
+        env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""),
+        "GitHub Actions OIDC request token",
+    )
 
     parsed = urlsplit(request_url)
     query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
@@ -119,14 +129,12 @@ def request_github_identity_token(environ: dict[str, str] | None = None) -> str:
         },
     )
 
-    token = value.get("value")
-    if not isinstance(token, str) or not token:
-        raise OIDCLoginError("GitHub OIDC response did not contain an identity token")
-    return token
+    return _validated_bearer_token(value.get("value"), "GitHub OIDC identity token")
 
 
 def exchange_docker_token(identity_token: str, connection_id: str) -> str:
-    if not identity_token or not connection_id:
+    identity_token = _validated_bearer_token(identity_token, "GitHub OIDC identity token")
+    if not connection_id:
         raise OIDCLoginError("Docker OIDC exchange requires an identity token and connection ID")
     form = urlencode({
         "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
@@ -143,15 +151,12 @@ def exchange_docker_token(identity_token: str, connection_id: str) -> str:
         body=form,
     )
 
-    token = value.get("access_token")
-    if not isinstance(token, str) or not token:
-        raise OIDCLoginError("Docker OIDC exchange returned no access token")
-    return token
+    return _validated_bearer_token(value.get("access_token"), "Docker OIDC access token")
 
 
 def _mask(token: str) -> None:
-    # OIDC JWTs are base64url strings; no workflow-command escaping is needed.
-    print(f"::add-mask::{token}", flush=True)
+    escaped = token.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::add-mask::{escaped}", flush=True)
 
 
 def docker_login(
@@ -160,8 +165,9 @@ def docker_login(
     docker_config: str,
     runner_temp: str,
 ) -> None:
-    if not organization or not access_token:
+    if not organization:
         raise OIDCLoginError("Docker login requires an organization namespace and access token")
+    access_token = _validated_bearer_token(access_token, "Docker OIDC access token")
     temp_root = Path(runner_temp).resolve()
     config_path = Path(docker_config)
     if not config_path.is_absolute():

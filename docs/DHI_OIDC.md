@@ -48,21 +48,27 @@ Neither value is a credential. Do not create a PAT/OAT secret as a workaround.
 
 ## Workflow trust model
 
-- Pull requests do not run the DHI matrix entries. Their required check
-  contexts remain present and are reported as skipped; public base-image
-  candidates still run on the PR.
-- DHI entries run only on a push to protected `main`, or a manually dispatched
-  workflow whose selected ref is `main`.
+- Public PR evaluations run in `.github/workflows/base-evaluation.yml` with
+  `contents: read` only. That job builds and executes PR-controlled material
+  and does not receive `id-token: write`.
+- Private DHI candidates run in the separate
+  `.github/workflows/dhi-evaluation.yml`. The OIDC-capable matrix job has a
+  job-level condition requiring `github.ref == 'refs/heads/main'`; its PR
+  check contexts are skipped successfully while public candidate checks run.
+- DHI entries execute only on a push to protected `main`, or a manually
+  dispatched workflow whose selected ref is `main`.
 - Docker's ruleset matches only the exact main-branch OIDC subject above.
   A pull-request token has a different subject and cannot obtain a Docker token.
 - The helper requests the GitHub ID token with audience
   `https://identity.docker.com`, exchanges it for a Docker-issued token, sends
   that token only on Docker CLI stdin, and masks it in Actions logs.
-- The short-lived token is used to pull both base images promptly. The
-  candidate build then uses their resolved SHA-256 digests with remote pulling
-  disabled. The temporary Docker config is logged out and deleted immediately
-  after the build.
+- The short-lived token is used only to pull both base images promptly. The
+  helper's temporary Docker config is logged out and deleted immediately after
+  both pulls, before the local candidate build. That build uses the resolved
+  SHA-256 digests with remote pulling disabled.
 
-After creating the connection and variables, run the **Base image evaluation
-(non-release)** workflow on `main`. A DHI authentication failure is a hard
-failure; it is not converted into a successful skipped or unavailable result.
+After creating the connection and variables, push the approved configuration
+to `main` or manually run **DHI base image evaluation (protected main)** with
+the selected ref set to `main`. The public base-image evaluation runs
+separately. A DHI authentication failure is a hard failure; it is not converted
+into a successful skipped or unavailable result.
