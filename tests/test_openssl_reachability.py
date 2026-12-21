@@ -47,9 +47,9 @@ def test_ssl_get_server_certificate_is_detected_in_source():
         "import ssl\nfetch_certificate = getattr(ssl, \"get_server_certificate\")\nfetch_certificate((\"example.com\", 443))",
         # Computed names are unprovable by a source-only inventory and must fail closed.
         "import ssl\nname = \"get_server_\" + \"certificate\"\nfetch_certificate = getattr(ssl, name)",
-        "import ssl\nfetch_certificate = getattr(ssl, runtime_selected_attribute)",,
+        "import ssl\nfetch_certificate = getattr(ssl, runtime_selected_attribute)",
         "import ssl\nname = runtime_selected_attribute\nfetch_certificate = vars(ssl)[name]",
-        "import ssl as tls\nssl_module = tls\nname = runtime_selected_attribute\nfetch_certificate = ssl_module.__dict__[name]"
+        "import ssl as tls\nssl_module = tls\nname = runtime_selected_attribute\nfetch_certificate = ssl_module.__dict__[name]",
         # String-based lookup and star import must not bypass the inventory.
         "import ssl\nfetch_certificate = vars(ssl)[\"get_server_certificate\"]",
         "from ssl import *\nfetch_certificate((\"example.com\", 443))",
