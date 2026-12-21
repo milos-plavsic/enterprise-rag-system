@@ -52,9 +52,17 @@ jobs:
           git -C "$review_dir" merge-base origin/main HEAD
           echo "Checked out exact review head $PUSH_SHA"
       
-      - name: Install GitHub Copilot CLI
+      - name: Install and verify pinned GitHub Copilot CLI
         shell: bash
-        run: npm install --global @github/copilot
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/copilot-cli"
+          mkdir -p "$install_dir"
+          cd "$install_dir"
+          npm init --yes
+          npm install --save-exact @github/copilot@1.0.129
+          npm audit signatures
+          "$install_dir/node_modules/.bin/copilot" --version
 
       - name: Run independent read-only review
         shell: bash
@@ -88,7 +96,7 @@ jobs:
           )"
           report="$RUNNER_TEMP/copilot-review.md"
           set +e
-          copilot -p "$prompt" -s \
+          "$RUNNER_TEMP/copilot-cli/node_modules/.bin/copilot" -p "$prompt" -s \
             --allow-tool='shell(git diff:*)' \
             --allow-tool='shell(git show:*)' \
             --allow-tool='shell(git log:*)' \
