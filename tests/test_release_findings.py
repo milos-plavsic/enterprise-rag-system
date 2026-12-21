@@ -405,25 +405,30 @@ def test_not_affected_ssl_api_requires_source_path_evidence():
         )
 
 
-def test_catopen_not_affected_requires_dynamic_loader_evidence():
-    broken = evidence()
-    broken["glibc_catopen_evidence"]["dynamic_loader_api_imports"] = [
+def test_catopen_not_affected_allows_unrelated_dynamic_loader_usage():
+    runtime = evidence()
+    runtime["glibc_catopen_evidence"]["dynamic_loader_api_imports"] = [
         {"path": "usr/lib/python3.15/site-packages/native.so", "symbol": "dlsym"}
     ]
-    with pytest.raises(ValueError, match="runtime reachability evidence"):
-        evaluate_release(
-            grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35")),
-            trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
-        )
+    # Other runtime components use dynamic loading, but no catopen lookup is present.
+    evaluate_release(
+        grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35")),
+        trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
+    )
 
-    broken = evidence()
-    broken["glibc_catopen_evidence"]["dynamic_loader_api_dynamic_string_references"] = [
-        {"path": "usr/lib/python3.15/site-packages/native.so", "symbol": "catopen"}
+
+def test_catopen_not_affected_rejects_dynamic_lookup_string():
+    runtime = evidence()
+    runtime["glibc_catopen_evidence"]["dynamic_loader_api_imports"] = [
+        {"path": "usr/lib/python3.15/site-packages/native.so", "symbol": "dlsym"}
+    ]
+    runtime["glibc_catopen_evidence"]["catopen_dynamic_string_references"] = [
+        "usr/lib/python3.15/site-packages/native.so"
     ]
     with pytest.raises(ValueError, match="runtime reachability evidence"):
         evaluate_release(
             grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35")),
-            trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
+            trivy(), runtime, policy(), identity(), sbom(), dockerfile_raw(),
         )
 
 
