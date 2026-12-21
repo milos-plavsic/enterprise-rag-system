@@ -119,8 +119,8 @@ function Assert-PolicyRequestShape {
     $HasContexts = $null -ne $StatusChecks.PSObject.Properties["contexts"]
     $HasChecks = $null -ne $StatusChecks.PSObject.Properties["checks"]
 
-    if ($HasContexts -eq $HasChecks) {
-        throw "Invalid canonical policy: required_status_checks must contain exactly one of 'contexts' or 'checks'. GitHub rejects payloads containing both."
+    if ($HasContexts -or -not $HasChecks) {
+        throw "Invalid canonical policy: required_status_checks must use app-bound 'checks' and must not contain legacy 'contexts'."
     }
 
     if ($HasChecks) {
@@ -150,6 +150,42 @@ function Assert-PolicyRequestShape {
         }
         # Reject duplicate canonical pairs before any GitHub API mutation.
         Get-ValidatedStatusCheckKeys $Checks "canonical required status checks" | Out-Null
+
+        # Bind the canonical PR check contract to the exact producer apps. This
+        # prevents a valid-looking but incomplete/renamed/foreign check set from
+        # being applied manually outside the CI test suite.
+        $ExpectedCheckBindings = @(
+        @{ context = "tests (3.11)"; app_id = 15368 },
+        @{ context = "tests (3.12)"; app_id = 15368 },
+        @{ context = "tests (3.13)"; app_id = 15368 },
+        @{ context = "tests (3.14)"; app_id = 15368 },
+        @{ context = "tests (3.15)"; app_id = 15368 },
+        @{ context = "static"; app_id = 15368 },
+        @{ context = "CodeQL (Python)"; app_id = 15368 },
+        @{ context = "CodeQL"; app_id = 57789 },
+        @{ context = "CodeQL original TLS regression gate"; app_id = 15368 },
+        @{ context = "image"; app_id = 15368 },
+        @{ context = "reference"; app_id = 15368 },
+        @{ context = "Evaluate alpine-current"; app_id = 15368 },
+        @{ context = "Evaluate python-alpine-3.25"; app_id = 15368 },
+        @{ context = "Evaluate debian-bookworm"; app_id = 15368 },
+        @{ context = "Evaluate debian-trixie"; app_id = 15368 },
+        @{ context = "Evaluate chainguard-dev"; app_id = 15368 }
+        )
+        $ExpectedCheckPairs = @(
+            $ExpectedCheckBindings | ForEach-Object { "$($_.context)|$($_.app_id)" } |
+                Sort-Object -CaseSensitive
+        )
+        $ActualCheckPairs = @(
+            $Checks | ForEach-Object { "$($_.context)|$($_.app_id)" } |
+                Sort-Object -CaseSensitive
+        )
+        $CheckDiff = @(
+            Compare-Object -ReferenceObject $ExpectedCheckPairs -DifferenceObject $ActualCheckPairs -CaseSensitive
+        )
+        if ($CheckDiff.Count -ne 0) {
+            throw "Invalid canonical policy: required status checks do not match the reviewed 16-check PR contract. Diff: $(($CheckDiff | Out-String).Trim())"
+        }
     }
 }
 function Get-ValidatedStatusCheckKeys {
@@ -350,7 +386,18 @@ if ($SelfTest) {
         @{ Name = "policy_conversation_resolution_false"; Apply = { param($x) $x.required_conversation_resolution = $false } },
         @{ Name = "policy_missing_restrictions"; Apply = { param($x) $null = $x.PSObject.Properties.Remove("restrictions") } },
         @{ Name = "policy_push_restrictions_added"; Apply = { param($x) $x.restrictions = [pscustomobject]@{ users = @("unexpected"); teams = @(); apps = @() } } },
-        @{ Name = "policy_bypass_actor_added"; Apply = { param($x) $x.required_pull_request_reviews | Add-Member -NotePropertyName bypass_pull_request_allowances -NotePropertyValue ([pscustomobject]@{ users = @(); teams = @(); apps = @("unexpected") }) } }
+        @{ Name = "policy_bypass_actor_added"; Apply = { param($x) $x.required_pull_request_reviews | Add-Member -NotePropertyName bypass_pull_request_allowances -NotePropertyValue ([pscustomobject]@{ users = @(); teams = @(); apps = @("unexpected") }) } },
+        @{ Name = "policy_legacy_contexts_variant"; Apply = {
+            param($x)
+            $null = $x.required_status_checks.PSObject.Properties.Remove("checks")
+            $x.required_status_checks | Add-Member -NotePropertyName contexts -NotePropertyValue @("tests (3.11)")
+        } },
+        @{ Name = "policy_missing_required_check"; Apply = { param($x) $x.required_status_checks.checks = @($x.required_status_checks.checks | Select-Object -Skip 1) } },
+        @{ Name = "policy_wrong_check_app_id"; Apply = { param($x) $x.required_status_checks.checks[0].app_id = 57789 } },
+        @{ Name = "policy_private_dhi_check_injected"; Apply = {
+            param($x)
+            $x.required_status_checks.checks[0].context = "Evaluate docker-hardened-dev"
+        } }
     )
     foreach ($Case in $PolicyCases) {
         $CandidatePolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json

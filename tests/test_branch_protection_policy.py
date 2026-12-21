@@ -15,9 +15,9 @@ def test_required_status_checks_uses_exactly_one_github_schema_variant() -> None
     has_contexts = "contexts" in status_checks
     has_checks = "checks" in status_checks
 
-    assert has_contexts ^ has_checks, (
-        "GitHub branch-protection PUT requires exactly one required-status-check "
-        "variant: legacy 'contexts' or app-bound 'checks', never both."
+    assert has_checks and not has_contexts, (
+        "The canonical policy must use app-bound 'checks'; legacy unbound "
+        "'contexts' cannot establish the required check producer identity."
     )
 
 
@@ -31,7 +31,7 @@ def test_app_bound_checks_are_used_for_required_status_checks() -> None:
 
     for check in status_checks["checks"]:
         assert isinstance(check["context"], str) and check["context"]
-        assert isinstance(check["app_id"], int)
+        assert type(check["app_id"]) is int and check["app_id"] > 0
 
 def test_required_checks_cover_pr_executed_python_and_public_base_jobs() -> None:
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
