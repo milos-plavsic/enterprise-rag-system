@@ -11,7 +11,7 @@ permissions:
   copilot-requests: write
 
 concurrency:
-  group: copilot-cli-review-pr-10
+  group: copilot-cli-review-pr-10-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
