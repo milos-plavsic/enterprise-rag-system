@@ -89,8 +89,9 @@ def test_matrix_candidates_match_required_check_policy() -> None:
     dhi_candidates = _dhi_jobs(DHI_WORKFLOW.read_text(encoding="utf-8"))
     assert set(candidates) == set(EXPECTED_PACKAGE_MANAGERS)
     assert dhi_candidates == EXPECTED_DHI_PACKAGE_MANAGERS
-    # python-alpine-3.25 is exploratory; all other candidates remain required.
-    required_candidates = (set(candidates) - {"python-alpine-3.25"}) | set(dhi_candidates)
+    # Only public candidates that execute on PRs belong in the pre-merge policy.
+    # Private DHI jobs use main-only OIDC and are post-merge release gates.
+    required_candidates = set(candidates)
     assert required == {f"Evaluate {name}" for name in required_candidates}
     for check in policy["required_status_checks"]["checks"]:
         if check["context"].startswith("Evaluate "):
@@ -173,7 +174,7 @@ def test_pull_request_base_evaluation_never_receives_registry_secrets() -> None:
     assert "DOCKERHUB_TOKEN" not in workflow
 
 
-def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests() -> None:
+def test_dhi_candidates_are_post_merge_gates_not_required_pr_checks() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     dhi_workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
@@ -214,7 +215,12 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     assert "pull_request:" in dhi_workflow
     assert "push:" in dhi_workflow and "branches: [main]" in dhi_workflow
     assert "workflow_dispatch:" in dhi_workflow
-    assert {"Evaluate docker-hardened-dev", "Evaluate docker-hardened-alpine"} <= required
+    assert not (
+        {"Evaluate docker-hardened-dev", "Evaluate docker-hardened-alpine"} & required
+    )
+    assert required == {
+        f"Evaluate {name}" for name in EXPECTED_PACKAGE_MANAGERS
+    }
 
 
 def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None:
