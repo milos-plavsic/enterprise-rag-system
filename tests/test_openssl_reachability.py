@@ -37,6 +37,25 @@ def test_ssl_get_server_certificate_is_detected_in_source():
     assert not reachability.ssl_get_server_certificate_absent("from ssl import get_server_certificate as get_cert\nget_cert(host)")
     assert not reachability.ssl_get_server_certificate_absent('getattr(ssl, "get_server_certificate")(host)')
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        # An API reference assigned to an alias is still a reachable code path.
+        "import ssl\\ncertificate_getter = ssl.get_server_certificate\\ncertificate_getter((\"example.com\", 443))",
+        "import ssl as tls\\nfetch_certificate = tls.get_server_certificate\\nfetch_certificate((\"example.com\", 443))",
+        "from ssl import get_server_certificate as fetch_certificate\\nfetch_certificate((\"example.com\", 443))",
+        "import ssl\\nfetch_certificate = getattr(ssl, \"get_server_certificate\")\\nfetch_certificate((\"example.com\", 443))",
+        # Computed names are unprovable by a source-only inventory and must fail closed.
+        "import ssl\\nname = \"get_server_\" + \"certificate\"\\nfetch_certificate = getattr(ssl, name)",
+        "import ssl\\nfetch_certificate = getattr(ssl, runtime_selected_attribute)",
+        # String-based lookup and star import must not bypass the inventory.
+        "import ssl\\nfetch_certificate = vars(ssl)[\"get_server_certificate\"]",
+        "from ssl import *\\nfetch_certificate((\"example.com\", 443))",
+    ],
+)
+def test_ssl_get_server_certificate_aliases_and_dynamic_lookup_fail_closed(source):
+    assert not reachability.ssl_get_server_certificate_absent(source)
+
 
 def test_source_tree_api_scan_covers_installed_dependencies(tmp_path):
     (tmp_path / "safe.py").write_text("import ssl\nssl.create_default_context()\n")
