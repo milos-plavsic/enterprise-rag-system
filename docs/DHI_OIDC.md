@@ -29,8 +29,10 @@ in Docker Home:
    which variants the organization may pull.
 5. Create the connection and copy its connection ID.
 
-Docker requires a Team, Business, or DHI subscription (or eligible sponsored
-open-source organization) and an owner/editor to create the connection.
+Docker's documented OIDC connection availability is for Team,
+Business, and Docker-Sponsored Open Source organizations. An owner or
+administrator must create the connection. The organization's DHI subscription
+still determines access to paid image variants.
 See [Docker's OIDC connection guide](https://docs.docker.com/security/authentication/oidc-connections/create-manage/)
 and [DHI OIDC instructions](https://docs.docker.com/dhi/how-to/use/).
 
