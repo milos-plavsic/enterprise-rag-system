@@ -299,6 +299,62 @@ def trivy(*matches):
     }
 
 
+def test_release_policy_rejects_unapproved_fixed_cve_disposition():
+    candidate = policy()
+    candidate["fixed_cves"].append({
+        "id": "CVE-2026-999991",
+        "package": "python-3.15",
+        "version": PYTHON_VERSION,
+        "type": "apk",
+        "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html",
+        "purl_package": "python-3.15-runtime",
+        "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+    })
+    with pytest.raises(ValueError, match="unapproved fixed CVE disposition"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
+def test_release_policy_rejects_unapproved_not_affected_cve_disposition():
+    candidate = policy()
+    candidate["not_affected_cves"].append({
+        "id": "CVE-2026-999992",
+        "package": "python-3.15",
+        "version": PYTHON_VERSION,
+        "type": "apk",
+        "justification": "vulnerable_code_not_present",
+        "evidence": "An arbitrary assertion is not an approved disposition.",
+        "purl_package": "python-3.15-runtime",
+        "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+    })
+    with pytest.raises(ValueError, match="unapproved not-affected CVE disposition"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
+def test_release_policy_rejects_changed_package_scope_for_approved_cve():
+    candidate = policy()
+    item = next(row for row in candidate["not_affected_cves"] if row["id"] == "CVE-2026-19552")
+    item["package"] = "sqlite-libs"
+    with pytest.raises(ValueError, match="differs from reviewed allowlist"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
+def test_release_policy_requires_the_complete_reviewed_disposition_set():
+    candidate = policy()
+    candidate["not_affected_cves"] = [
+        row for row in candidate["not_affected_cves"] if row["id"] != "CVE-2026-119586"
+    ]
+    with pytest.raises(ValueError, match="allowlist is incomplete"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
+def test_release_policy_rejects_unreviewed_disposition_fields():
+    candidate = policy()
+    item = next(row for row in candidate["fixed_cves"] if row["id"] == "CVE-2026-115559")
+    item["waiver"] = "temporary exception"
+    with pytest.raises(ValueError, match="missing or unreviewed fields"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
 def test_exact_fixed_and_not_affected_cves_are_accounted():
     result = evaluate_release(
         grype(
