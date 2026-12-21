@@ -115,7 +115,7 @@ APPROVED_NOT_AFFECTED_DISPOSITIONS = {
             "disposition is limited to this exact image: the immutable runtime rootfs scanner "
             "inspects every ELF, including consumer executables and shared objects that depend "
             "on libc, for undefined catopen imports and catopen dynamic strings. This catches a "
-            "consumer performing dlsym(\\"catopen\\") because the literal lookup name is present "
+            "consumer performing dlsym(\"catopen\") because the literal lookup name is present "
             "in the consumer ELF; generic dlopen/dlsym imports and strings are recorded as "
             "contextual evidence but are not themselves treated as catopen lookups. The libc "
             "provider's own defined catopen symbol is separately identified rather than mistaken "
