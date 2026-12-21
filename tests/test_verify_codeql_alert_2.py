@@ -32,6 +32,42 @@ def protected_branch(sha=BASE):
     return {"name": "main", "protected": True, "commit": {"sha": sha}}
 
 
+def test_codeql_api_transport_enforces_tls12_minimum(monkeypatch):
+    captured = {}
+
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, amount):
+            return b"{}"
+
+    class Opener:
+        def open(self, *args, **kwargs):
+            return Response()
+
+    def fake_build_opener(*handlers):
+        https_handler = next(
+            handler for handler in handlers
+            if isinstance(handler, q.urllib.request.HTTPSHandler)
+        )
+        captured["context"] = https_handler._context
+        return Opener()
+
+    monkeypatch.setattr(q.urllib.request, "build_opener", fake_build_opener)
+    assert q.api_get("/repos/milos-plavsic/enterprise-rag-system/test", "token") == {}
+
+    context = captured["context"]
+    assert context.minimum_version == q.ssl.TLSVersion.TLSv1_2
+    assert context.check_hostname is True
+    assert context.verify_mode == q.ssl.CERT_REQUIRED
+
+
 class TestCodeQLPremergeProof(TestCase):
     def test_positive_clean_analysis(self):
         alert, analyses, _, _ = fixture()
