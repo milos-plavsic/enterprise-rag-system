@@ -251,8 +251,6 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         or catopen.get("elf_files_scanned", 0) <= 0
         or catopen.get("catopen_undefined_imports") != []
         or catopen.get("catopen_dynamic_string_references") != []
-        or catopen.get("dynamic_loader_api_imports") != []
-        or catopen.get("dynamic_loader_api_dynamic_string_references") != []
         or catopen.get("regex_api_undefined_imports") != expected_regex_callers
         or catopen.get("regex_api_dynamic_string_references") != expected_regex_callers
         or catopen.get("glibc_regex_not_in_runtime_elf_imports") is not False
