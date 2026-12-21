@@ -42,21 +42,21 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install pinned OCI identity verifier dependency
-        if: ${{ !startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main' }}
+        if: github.ref == 'refs/heads/main'
         run: >-
           python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
       # Pull-only, short-lived Docker credentials are issued only from protected main.
       # The Docker OIDC ruleset must match exactly:
       # repo:milos-plavsic/enterprise-rag-system:ref:refs/heads/main
       - name: Exchange GitHub OIDC identity for a short-lived DHI token
-        if: startsWith(docker-hardened-dev, 'docker-hardened') && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           DOCKER_ORG: ${{ vars.DOCKER_ORG }}
           DOCKER_OIDC_CONNECTION_ID: ${{ vars.DOCKER_OIDC_CONNECTION_ID }}
           DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: python3 scripts/docker_oidc_login.py
       - name: Pull and pin both DHI bases before the five-minute token expires
-        if: startsWith(docker-hardened-dev, 'docker-hardened') && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: |
@@ -74,14 +74,14 @@ jobs:
             printf 'DHI_RUNTIME_BASE=%s\n' "$runtime_base"
           } >> "$GITHUB_ENV"
       - name: Remove the ephemeral DHI registry credential
-        if: always() && startsWith(docker-hardened-dev, 'docker-hardened')
+        if: always()
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: |
           docker logout dhi.io >/dev/null 2>&1 || true
           rm -rf -- "$DOCKER_CONFIG"
       - name: Resolve candidate and record build outcome
-        if: ${{ !startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main' }}
+        if: github.ref == 'refs/heads/main'
         id: build
         continue-on-error: true
         shell: bash
@@ -115,7 +115,7 @@ jobs:
           docker save "$CANDIDATE" --output evaluation/image.tar
       - name: Record runtime compatibility and security invariants
         id: runtime
-        if: ${{ (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           case "$PACKAGE_MANAGER" in
@@ -138,7 +138,7 @@ jobs:
           esac
       - name: Exercise identical deployment smoke
         id: smoke
-        if: ${{ (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           start=$(date +%s)
@@ -146,7 +146,7 @@ jobs:
           echo "$(( $(date +%s) - start ))" > evaluation/smoke-seconds.txt
       - name: Scan candidate (same scanner as release gate)
         id: scan
-        if: ${{ (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
         with:
@@ -156,7 +156,7 @@ jobs:
           output-format: json
       - name: Bind Grype report to the exact archived candidate image
         id: identity
-        if: ${{ (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.scan.outcome == 'success' }}
+        if: steps.scan.outcome == 'success'
         continue-on-error: true
         env:
           SCAN: ${{ steps.scan.outputs.json }}
@@ -167,13 +167,13 @@ jobs:
           python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference evaluation/image.tar 2>&1 | tee evaluation/identity.log
       - name: Evaluate existing policy against identity-bound scan
         id: gate
-        if: ${{ (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.identity.outcome == 'success' }}
+        if: steps.identity.outcome == 'success'
         continue-on-error: true
         run: |
           python3 scripts/check_image_scan.py evaluation/grype.json 2>&1 | tee evaluation/gate.log
       - name: Generate candidate SPDX inventory
         id: sbom
-        if: ${{ (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
@@ -183,7 +183,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Record outcomes without claiming release approval
-        if: ${{ always() && (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') }}
+        if: always()
         env:
           BUILD: ${{ steps.build.outcome }}
           RUNTIME: ${{ steps.runtime.outcome }}
@@ -198,13 +198,13 @@ jobs:
           echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
           cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ always() && (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') }}
+        if: always()
         with:
-          name: base-evaluation-${{ docker-hardened-dev }}-${{ github.sha }}
+          name: base-evaluation-docker-hardened-dev-${{ github.sha }}
           path: evaluation/
           if-no-files-found: error
       - name: Require complete evaluation evidence
-        if: ${{ always() && (!startsWith(docker-hardened-dev, 'docker-hardened') || github.ref == 'refs/heads/main') }}
+        if: always()
         env:
           BUILD: ${{ steps.build.outcome }}
           RUNTIME: ${{ steps.runtime.outcome }}
@@ -275,21 +275,21 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install pinned OCI identity verifier dependency
-        if: ${{ !startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main' }}
+        if: github.ref == 'refs/heads/main'
         run: >-
           python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
       # Pull-only, short-lived Docker credentials are issued only from protected main.
       # The Docker OIDC ruleset must match exactly:
       # repo:milos-plavsic/enterprise-rag-system:ref:refs/heads/main
       - name: Exchange GitHub OIDC identity for a short-lived DHI token
-        if: startsWith(docker-hardened-alpine, 'docker-hardened') && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           DOCKER_ORG: ${{ vars.DOCKER_ORG }}
           DOCKER_OIDC_CONNECTION_ID: ${{ vars.DOCKER_OIDC_CONNECTION_ID }}
           DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: python3 scripts/docker_oidc_login.py
       - name: Pull and pin both DHI bases before the five-minute token expires
-        if: startsWith(docker-hardened-alpine, 'docker-hardened') && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: |
@@ -307,14 +307,14 @@ jobs:
             printf 'DHI_RUNTIME_BASE=%s\n' "$runtime_base"
           } >> "$GITHUB_ENV"
       - name: Remove the ephemeral DHI registry credential
-        if: always() && startsWith(docker-hardened-alpine, 'docker-hardened')
+        if: always()
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
         run: |
           docker logout dhi.io >/dev/null 2>&1 || true
           rm -rf -- "$DOCKER_CONFIG"
       - name: Resolve candidate and record build outcome
-        if: ${{ !startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main' }}
+        if: github.ref == 'refs/heads/main'
         id: build
         continue-on-error: true
         shell: bash
@@ -348,7 +348,7 @@ jobs:
           docker save "$CANDIDATE" --output evaluation/image.tar
       - name: Record runtime compatibility and security invariants
         id: runtime
-        if: ${{ (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           case "$PACKAGE_MANAGER" in
@@ -371,7 +371,7 @@ jobs:
           esac
       - name: Exercise identical deployment smoke
         id: smoke
-        if: ${{ (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         run: |
           start=$(date +%s)
@@ -379,7 +379,7 @@ jobs:
           echo "$(( $(date +%s) - start ))" > evaluation/smoke-seconds.txt
       - name: Scan candidate (same scanner as release gate)
         id: scan
-        if: ${{ (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
         with:
@@ -389,7 +389,7 @@ jobs:
           output-format: json
       - name: Bind Grype report to the exact archived candidate image
         id: identity
-        if: ${{ (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.scan.outcome == 'success' }}
+        if: steps.scan.outcome == 'success'
         continue-on-error: true
         env:
           SCAN: ${{ steps.scan.outputs.json }}
@@ -400,13 +400,13 @@ jobs:
           python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference evaluation/image.tar 2>&1 | tee evaluation/identity.log
       - name: Evaluate existing policy against identity-bound scan
         id: gate
-        if: ${{ (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.identity.outcome == 'success' }}
+        if: steps.identity.outcome == 'success'
         continue-on-error: true
         run: |
           python3 scripts/check_image_scan.py evaluation/grype.json 2>&1 | tee evaluation/gate.log
       - name: Generate candidate SPDX inventory
         id: sbom
-        if: ${{ (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') && steps.build.outcome == 'success' }}
+        if: steps.build.outcome == 'success'
         continue-on-error: true
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
@@ -416,7 +416,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Record outcomes without claiming release approval
-        if: ${{ always() && (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') }}
+        if: always()
         env:
           BUILD: ${{ steps.build.outcome }}
           RUNTIME: ${{ steps.runtime.outcome }}
@@ -431,13 +431,13 @@ jobs:
           echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
           cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ always() && (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') }}
+        if: always()
         with:
-          name: base-evaluation-${{ docker-hardened-alpine }}-${{ github.sha }}
+          name: base-evaluation-docker-hardened-alpine-${{ github.sha }}
           path: evaluation/
           if-no-files-found: error
       - name: Require complete evaluation evidence
-        if: ${{ always() && (!startsWith(docker-hardened-alpine, 'docker-hardened') || github.ref == 'refs/heads/main') }}
+        if: always()
         env:
           BUILD: ${{ steps.build.outcome }}
           RUNTIME: ${{ steps.runtime.outcome }}
