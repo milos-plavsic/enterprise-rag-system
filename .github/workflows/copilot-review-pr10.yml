@@ -40,7 +40,7 @@ jobs:
       - name: Install pinned Copilot CLI
         run: |
           set -euo pipefail
-          npm install --global @github/copilot@1.0.129
+          NODE_OPTIONS=--tls-min-v1.2 npm install --global @github/copilot@1.0.129
           copilot --version
 
       - name: Verify exact PR head and run exhaustive batched review
@@ -96,7 +96,7 @@ jobs:
 
           for ((start_index=0, batch_number=1; start_index<TOTAL_PATHS; start_index+=BATCH_SIZE, batch_number++)); do
             batch_paths=("${CHANGED_PATHS[@]:start_index:BATCH_SIZE}")
-            batch_path_text="$(printf '%s\\n' "${batch_paths[@]}")"
+            batch_path_text="$(printf '%s\n' "${batch_paths[@]}")"
             batch_report="$REPORT_DIR/batch-$(printf '%02d' "$batch_number").md"
 
             PROMPT_TEMPLATE="$(cat <<'PROMPT'
@@ -153,7 +153,7 @@ jobs:
               echo "## Batch $batch_number/$TOTAL_BATCHES"
               echo
               echo "Assigned paths:"
-              printf '%s\\n' "${batch_paths[@]}"
+              printf '%s\n' "${batch_paths[@]}"
               echo
               if [ -s "$batch_report" ]; then
                 awk '!/^COPILOT_REVIEW_VERDICT=(PASS|FAIL)$/' "$batch_report"
@@ -189,12 +189,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$COMPLETED_BATCHES" -ne "$TOTAL_BATCHES" ] || [ "$OVERALL_FAILURE" -ne 0 ]; then
-            printf '%s\\n' "COPILOT_REVIEW_VERDICT=FAIL" >> copilot-review.md
+            printf '%s\n' "COPILOT_REVIEW_VERDICT=FAIL" >> copilot-review.md
             echo "::error::At least one Copilot review batch failed or lacked full coverage."
             exit 1
           fi
 
-          printf '%s\\n' "COPILOT_REVIEW_VERDICT=PASS" >> copilot-review.md
+          echo "COPILOT_REVIEW_VERDICT=PASS" >> copilot-review.md
+
+          cat copilot-review.md >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve Copilot review report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
