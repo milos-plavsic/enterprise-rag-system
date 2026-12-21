@@ -176,6 +176,17 @@ jobs:
             COMPLETED_BATCHES=$((COMPLETED_BATCHES + 1))
           done
 
+          if [ "$COMPLETED_BATCHES" -ne "$TOTAL_BATCHES" ] || [ "$OVERALL_FAILURE" -ne 0 ]; then
+            OVERALL_FAILURE=1
+            echo "::error::At least one Copilot review batch failed or lacked full coverage."
+          fi
+
+          if [ "$OVERALL_FAILURE" -ne 0 ]; then
+            echo "COPILOT_REVIEW_VERDICT=FAIL" >> copilot-review.md
+          else
+            echo "COPILOT_REVIEW_VERDICT=PASS" >> copilot-review.md
+          fi
+
           {
             echo "## Copilot exhaustive PR #10 review"
             echo
@@ -188,15 +199,9 @@ jobs:
             cat copilot-review.md
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$COMPLETED_BATCHES" -ne "$TOTAL_BATCHES" ] || [ "$OVERALL_FAILURE" -ne 0 ]; then
-            printf '%s\n' "COPILOT_REVIEW_VERDICT=FAIL" >> copilot-review.md
-            echo "::error::At least one Copilot review batch failed or lacked full coverage."
+          if [ "$OVERALL_FAILURE" -ne 0 ]; then
             exit 1
           fi
-
-          echo "COPILOT_REVIEW_VERDICT=PASS" >> copilot-review.md
-
-          cat copilot-review.md >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve Copilot review report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
