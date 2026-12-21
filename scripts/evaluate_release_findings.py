@@ -92,6 +92,7 @@ APPROVED_NOT_AFFECTED_DISPOSITIONS = {
         "version": "2.44-r35",
         "type": "apk",
         "justification": "vulnerable_code_not_in_execute_path",
+        "purl_package": "glibc-2.44",
         "scanner_packages": ["glibc-2.44"],
     },
     "CVE-2026-145112": {
@@ -99,6 +100,7 @@ APPROVED_NOT_AFFECTED_DISPOSITIONS = {
         "version": "2.44-r35",
         "type": "apk",
         "justification": "vulnerable_code_not_in_execute_path",
+        "purl_package": "glibc-2.44",
         "scanner_packages": ["glibc-2.44"],
     },
 }
