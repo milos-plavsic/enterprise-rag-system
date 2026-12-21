@@ -198,12 +198,17 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
         ("docker-hardened-dev", "dhi_debian"),
         ("docker-hardened-alpine", "dhi_alpine"),
     ):
-        job_match = re.search(
-            rf"(?ms)^  {job_id}:\n(.*?)(?=^  [a-z0-9_]+:\n|\Z)",
-            dhi_workflow,
+        job_start = dhi_workflow.index(f"  {job_id}:\n")
+        following_job = re.search(
+            r"(?m)^  [a-z0-9_]+:\n",
+            dhi_workflow[job_start + 1 :],
         )
-        assert job_match is not None
-        job_block = job_match.group(1)
+        job_end = (
+            job_start + 1 + following_job.start()
+            if following_job is not None
+            else len(dhi_workflow)
+        )
+        job_block = dhi_workflow[job_start:job_end]
         assert "if: github.ref == 'refs/heads/main'" in job_block
         assert "id-token: write" in job_block
     assert "pull_request:" in dhi_workflow
