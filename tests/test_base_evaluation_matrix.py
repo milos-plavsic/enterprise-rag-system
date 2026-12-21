@@ -39,6 +39,21 @@ def _matrix_candidates(workflow: str) -> dict[str, str]:
     return candidates
 
 
+
+def _dhi_jobs(workflow: str) -> dict[str, str]:
+    entries = re.findall(
+        r"(?ms)^  [a-z0-9_]+:\n    name: (Evaluate docker-hardened-[a-z0-9-]+)\n"
+        r"(.*?)(?=^  [a-z0-9_]+:\n|\Z)",
+        workflow,
+    )
+    result: dict[str, str] = {}
+    for display_name, block in entries:
+        match = re.search(r"(?m)^      PACKAGE_MANAGER: (apk|dpkg)\s*$", block)
+        assert match is not None, f"{display_name} must declare PACKAGE_MANAGER explicitly"
+        result[display_name.removeprefix("Evaluate ")] = match.group(1)
+    return result
+
+
 def test_every_matrix_candidate_declares_the_correct_package_manager() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     assert _matrix_candidates(workflow) == EXPECTED_PACKAGE_MANAGERS
@@ -71,7 +86,7 @@ def test_matrix_candidates_match_required_check_policy() -> None:
         if item["context"].startswith("Evaluate ")
     }
 
-    dhi_candidates = _matrix_candidates(DHI_WORKFLOW.read_text(encoding="utf-8"))
+    dhi_candidates = _dhi_jobs(DHI_WORKFLOW.read_text(encoding="utf-8"))
     assert set(candidates) == set(EXPECTED_PACKAGE_MANAGERS)
     assert dhi_candidates == EXPECTED_DHI_PACKAGE_MANAGERS
     # python-alpine-3.25 is exploratory; all other candidates remain required.
@@ -174,10 +189,15 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     assert "docker-hardened-dev" not in _matrix_candidates(workflow)
     assert "docker-hardened-alpine" not in _matrix_candidates(workflow)
 
-    # Private DHI jobs are skipped entirely unless this is protected main.
-    dhi_job = dhi_workflow.split("  evaluate:", 1)[1].split("    steps:", 1)[0]
-    assert "refs/heads/main" in dhi_job
-    assert "id-token: write" in dhi_job
+    # Private DHI jobs have fixed check names and are skipped entirely
+    # unless this is the protected main ref.
+    dhi_jobs = _dhi_jobs(dhi_workflow)
+    assert dhi_jobs == EXPECTED_DHI_PACKAGE_MANAGERS
+    for slug in ("docker-hardened-dev", "docker-hardened-alpine"):
+        job_id = slug.replace("-", "_")
+        job_block = dhi_workflow.split(f"  {job_id}:\n", 1)[1].split("\n  ", 1)[0]
+        assert "refs/heads/main" in job_block
+        assert "id-token: write" in job_block
     assert "pull_request:" in dhi_workflow
     assert "push:" in dhi_workflow and "branches: [main]" in dhi_workflow
     assert "workflow_dispatch:" in dhi_workflow
