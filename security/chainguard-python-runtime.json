@@ -113,7 +113,7 @@
     "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0035;hb=HEAD",
     "https://advisories.cgr.dev/chainguard/v3/osv/CGA-xmhc-x696-2775.json"
   ],
-  "issued_at": "2026-12-08T00:00:00Z",
+  "issued_at": "2026-12-21T00:00:00Z",
   "author": "https://github.com/milos-plavsic",
   "role": "Document Creator"
 }

@@ -487,6 +487,7 @@ def test_release_vex_binds_runtime_components_and_justifications():
         base_sbom_digest,
         verified_attestation_digest,
     )
+    assert vex["timestamp"] == p["issued_at"]
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
     assert set(statements) == {
         "CVE-2026-115559", "CVE-2026-16052", "CVE-2026-147483",
