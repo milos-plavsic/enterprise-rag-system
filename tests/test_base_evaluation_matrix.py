@@ -182,6 +182,8 @@ def test_dhi_candidates_keep_required_contexts_but_skip_untrusted_pull_requests(
     assert "push:" in dhi_workflow and "branches: [main]" in dhi_workflow
     assert "workflow_dispatch:" in dhi_workflow
     assert {"Evaluate docker-hardened-dev", "Evaluate docker-hardened-alpine"} <= required
+
+
 def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None:
     workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
     public_workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -207,6 +209,8 @@ def test_dhi_token_is_removed_immediately_after_pulls_before_local_build() -> No
     build_step = workflow[build:workflow.index("name: Record runtime compatibility", build)]
     assert "DOCKER_CONFIG:" not in build_step
     assert "--pull=false" in build_step
+
+
 def test_dhi_bases_are_pulled_and_digest_pinned_before_candidate_build() -> None:
     workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
     pull = workflow.index("name: Pull and pin both DHI bases")
