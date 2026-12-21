@@ -1,6 +1,7 @@
 """OIDC verification tests with locally generated keys; no network access."""
 from __future__ import annotations
 import time
+import auth_oidc
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -103,3 +104,37 @@ def test_jwks_duplicate_security_properties_are_rejected(monkeypatch):
     client = BoundedJWKSClient(JWKS, timeout=1)
     with pytest.raises(PyJWKClientError, match="invalid JWKS response"):
         client.fetch_data()
+
+
+def test_jwks_transport_enforces_tls12_minimum(monkeypatch):
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, amount):
+            return b'{"keys":[{"kty":"RSA","kid":"test"}]}'
+
+    class Opener:
+        def open(self, *args, **kwargs):
+            return Response()
+
+    def fake_build_opener(*handlers):
+        https_handler = next(
+            handler for handler in handlers
+            if isinstance(handler, auth_oidc.HTTPSHandler)
+        )
+        captured["context"] = https_handler._context
+        return Opener()
+
+    monkeypatch.setattr(auth_oidc, "build_opener", fake_build_opener)
+    auth_oidc.BoundedJWKSClient(JWKS, timeout=1).fetch_data()
+
+    context = captured["context"]
+    assert context.minimum_version == auth_oidc.ssl.TLSVersion.TLSv1_2
+    assert context.check_hostname is True
+    assert context.verify_mode == auth_oidc.ssl.CERT_REQUIRED
