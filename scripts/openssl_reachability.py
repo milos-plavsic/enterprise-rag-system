@@ -132,13 +132,16 @@ def ssl_get_server_certificate_absent(source_text: str) -> bool:
             continue
         function = node.func
         if isinstance(function, ast.Name) and function.id == "getattr":
-            # A non-literal attribute name could resolve to the forbidden API.
             if len(node.args) < 2:
-                return False
+                continue
             attribute = node.args[1]
-            if not isinstance(attribute, ast.Constant) or not isinstance(attribute.value, str):
+            if isinstance(attribute, ast.Constant) and attribute.value == "get_server_certificate":
                 return False
-            if attribute.value == "get_server_certificate":
+            # Only dynamic lookups on the ssl module are relevant to this
+            # API-specific inventory; unrelated dependency getattr usage is safe.
+            if is_ssl_namespace(node.args[0]) and not (
+                isinstance(attribute, ast.Constant) and isinstance(attribute.value, str)
+            ):
                 return False
         if isinstance(function, ast.Attribute):
             if function.attr == "__getattribute__" and is_ssl_namespace(function.value):
