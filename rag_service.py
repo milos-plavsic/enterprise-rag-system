@@ -13,6 +13,7 @@ import math
 import os
 import re
 import sqlite3
+import ssl
 import threading
 import uuid
 from contextlib import closing
@@ -525,6 +526,15 @@ def _model_answer(question: str, result: dict[str, Any]) -> dict[str, Any]:
         _model_slots.release()
 
 
+def verified_https_context() -> ssl.SSLContext:
+    """Return a certificate- and hostname-verified TLS 1.2+ context."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
 def _request_model_answer(question: str, result: dict[str, Any]) -> dict[str, Any]:
     """Optional bounded synthesis; no tools, execution or automatic truth claims."""
     endpoint = os.getenv("RAG_LLM_ENDPOINT", "").strip()
@@ -566,7 +576,7 @@ def _request_model_answer(question: str, result: dict[str, Any]) -> dict[str, An
     # Do not implicitly forward questions, passages or credentials via a
     # proxy inherited from the service process environment.
     try:
-        with build_opener(ProxyHandler({}), HTTPSHandler(), NoRedirect()).open(
+        with build_opener(ProxyHandler({}), HTTPSHandler(context=verified_https_context()), NoRedirect()).open(
             request, timeout=15
         ) as response:
             content = response.read(65_537)
