@@ -76,6 +76,7 @@ def scan_rootfs_tar(path: Path) -> dict:
     dynamic_loader_api_imports: list[dict] = []
     dynamic_loader_api_dynamic_string_refs: list[dict] = []
     libc_provider_loader_definitions: list[dict] = []
+    libc_provider_regex_api_definitions: list[dict] = []
     regex_api_imports: list[dict] = []
     regex_api_dynamic_string_refs: list[dict] = []
     elf_without_dynamic_section: list[str] = []
@@ -161,9 +162,14 @@ def scan_rootfs_tar(path: Path) -> dict:
 
             for symbol in REGEX_API_NAMES:
                 if symbol.encode("ascii") in raw:
-                    regex_api_dynamic_string_refs.append(
-                        {"path": member.name, "symbol": symbol}
-                    )
+                    if is_libc_provider and has_defined_symbol(symbols.stdout, symbol):
+                        libc_provider_regex_api_definitions.append(
+                            {"path": member.name, "symbol": symbol}
+                        )
+                    else:
+                        regex_api_dynamic_string_refs.append(
+                            {"path": member.name, "symbol": symbol}
+                        )
 
     return {
         "schema": 1,
@@ -181,6 +187,10 @@ def scan_rootfs_tar(path: Path) -> dict:
         ),
         "libc_provider_loader_definitions": sorted(
             libc_provider_loader_definitions, key=lambda item: (item["symbol"], item["path"])
+        ),
+        "libc_provider_regex_api_definitions": sorted(
+            libc_provider_regex_api_definitions,
+            key=lambda item: (item["symbol"], item["path"]),
         ),
         "regex_api_undefined_imports": sorted(
             regex_api_imports, key=lambda item: (item["symbol"], item["path"])
