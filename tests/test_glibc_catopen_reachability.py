@@ -84,7 +84,7 @@ def test_distinguishes_defined_libc_symbol_from_undefined_import():
 def test_scan_checks_consumer_elf_linked_to_libc_for_lookup_strings(tmp_path, monkeypatch):
     archive_path = tmp_path / "rootfs.tar"
     consumer = b"\x7fELFconsumer catopen dlsym"
-    libc = b"\x7fELFlibc catopen"
+    libc = b"\x7fELFlibc catopen regcomp regexec"
 
     with tarfile.open(archive_path, "w") as archive:
         for name, payload in (
@@ -99,8 +99,10 @@ def test_scan_checks_consumer_elf_linked_to_libc_for_lookup_strings(tmp_path, mo
         "elf-1": """Symbol table '.dynsym' contains 1 entries:
  1: 0000000000000000 0 FUNC GLOBAL DEFAULT UND dlsym@GLIBC_2.34 (2)
 """,
-        "elf-2": """Symbol table '.dynsym' contains 1 entries:
+        "elf-2": """Symbol table '.dynsym' contains 3 entries:
  1: 0000000000001000 120 FUNC GLOBAL DEFAULT 12 catopen@@GLIBC_2.2.5
+ 2: 0000000000002000 120 FUNC GLOBAL DEFAULT 12 regcomp@@GLIBC_2.2.5
+ 3: 0000000000003000 120 FUNC GLOBAL DEFAULT 12 regexec@@GLIBC_2.2.5
 """,
     }
     dynamics = {
@@ -136,4 +138,12 @@ def test_scan_checks_consumer_elf_linked_to_libc_for_lookup_strings(tmp_path, mo
         {"path": "usr/bin/python", "symbol": "dlsym"}
     ]
     assert result["libc_provider_catopen_definitions"] == ["usr/lib/libc.so.6"]
+    assert result["libc_provider_regex_api_definitions"] == [
+        {"path": "usr/lib/libc.so.6", "symbol": "regcomp"},
+        {"path": "usr/lib/libc.so.6", "symbol": "regexec"},
+    ]
+    assert not any(
+        item["path"] == "usr/lib/libc.so.6"
+        for item in result["regex_api_dynamic_string_references"]
+    )
     assert result["catopen_not_in_runtime_elf_imports"] is False
