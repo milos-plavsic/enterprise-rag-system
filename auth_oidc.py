@@ -5,6 +5,7 @@ IdP configuration, identity governance, TLS, or organisational role policy.
 """
 from __future__ import annotations
 import os
+import ssl
 from urllib.parse import urlparse
 from urllib.request import build_opener, HTTPRedirectHandler, HTTPSHandler, ProxyHandler
 from urllib.error import HTTPError
@@ -20,10 +21,19 @@ class NoRedirect(HTTPRedirectHandler):
         raise HTTPError(req.full_url, code, "redirect refused", headers, fp)
 
 
+def verified_https_context() -> ssl.SSLContext:
+    """Return a certificate- and hostname-verified TLS 1.2+ context."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
 class BoundedJWKSClient(PyJWKClient):
     def fetch_data(self):
         try:
-            with build_opener(ProxyHandler({}), HTTPSHandler(), NoRedirect()).open(
+            with build_opener(ProxyHandler({}), HTTPSHandler(context=verified_https_context()), NoRedirect()).open(
                 self.uri, timeout=self.timeout,
             ) as response:
                 data = response.read(65_537)
