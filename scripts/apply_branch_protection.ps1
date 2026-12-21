@@ -87,7 +87,6 @@ function Assert-PolicyRequestShape {
     $Reviews = Get-RequiredPropertyValue $Policy "required_pull_request_reviews" "canonical policy"
     $ReviewBooleanControls = @(
         @{ Name = "dismiss_stale_reviews"; Expected = $true },
-        @{ Name = "require_code_owner_reviews"; Expected = $false },
         @{ Name = "require_last_push_approval"; Expected = $true }
     )
     foreach ($Control in $ReviewBooleanControls) {
@@ -95,6 +94,10 @@ function Assert-PolicyRequestShape {
         if ($Value -isnot [bool] -or $Value -ne [bool]$Control.Expected) {
             throw "Invalid canonical policy: required_pull_request_reviews.$($Control.Name) must be Boolean $($Control.Expected)."
         }
+    }
+    $CodeOwnerReviews = Get-RequiredPropertyValue $Reviews "require_code_owner_reviews" "canonical policy.required_pull_request_reviews"
+    if ($CodeOwnerReviews -isnot [bool]) {
+        throw "Invalid canonical policy: required_pull_request_reviews.require_code_owner_reviews must be Boolean."
     }
     $Approvals = Get-RequiredPropertyValue $Reviews "required_approving_review_count" "canonical policy.required_pull_request_reviews"
     if (($Approvals -isnot [int] -and $Approvals -isnot [long]) -or $Approvals -lt 1) {
