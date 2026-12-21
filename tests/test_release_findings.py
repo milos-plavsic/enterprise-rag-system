@@ -79,6 +79,10 @@ def evidence():
             "elf_files_scanned": 17,
             "catopen_undefined_imports": [],
             "catopen_dynamic_string_references": [],
+            "libc_provider_catopen_definitions": ["usr/lib/libc.so.6"],
+            "dynamic_loader_api_imports": [],
+            "dynamic_loader_api_dynamic_string_references": [],
+            "libc_provider_loader_definitions": [],
             "regex_api_undefined_imports": [
                 {"path": "usr/lib/libform.so.6.6", "symbol": "regcomp"},
                 {"path": "usr/lib/libformw.so.6.6", "symbol": "regcomp"},
@@ -128,16 +132,28 @@ def test_glibc_catopen_disposition_discloses_vendor_pending_fix_and_exact_adviso
     assert "https://advisories.cgr.dev/chainguard/v3/osv/CGA-xmhc-x696-2775.json" in reviewed
 
 def sbom():
+    runtime_packages = [
+        ("python-3.15-runtime", PYTHON_VERSION),
+        ("openssl-4.0-libcrypto", "4.0.4-r4"),
+        ("openssl-4.0-libssl", "4.0.4-r4"),
+        ("sqlite-libs", "3.55.0-r0"),
+        ("ca-certificates-bundle", "20261118-r0"),
+        ("glibc-2.44", "2.44-r35"),
+        ("glibc-2.44-locale-posix", "2.44-r35"),
+    ]
     return {
         "spdxVersion": "SPDX-2.3",
         "packages": [
-            {"name": "python-3.15-runtime", "versionInfo": PYTHON_VERSION},
-            {"name": "openssl-4.0-libcrypto", "versionInfo": "4.0.4-r4"},
-            {"name": "openssl-4.0-libssl", "versionInfo": "4.0.4-r4"},
-            {"name": "sqlite-libs", "versionInfo": "3.55.0-r0"},
-            {"name": "ca-certificates-bundle", "versionInfo": "20261118-r0"},
-            {"name": "glibc-2.44", "versionInfo": "2.44-r35"},
-            {"name": "glibc-2.44-locale-posix", "versionInfo": "2.44-r35"},
+            {
+                "name": name,
+                "versionInfo": version,
+                "externalRefs": [{
+                    "referenceCategory": "PACKAGE-MANAGER",
+                    "referenceType": "purl",
+                    "referenceLocator": f"pkg:apk/wolfi/{name}@{version}?arch=x86_64",
+                }],
+            }
+            for name, version in runtime_packages
         ],
     }
 
@@ -389,6 +405,28 @@ def test_not_affected_ssl_api_requires_source_path_evidence():
         )
 
 
+def test_catopen_not_affected_requires_dynamic_loader_evidence():
+    broken = evidence()
+    broken["glibc_catopen_evidence"]["dynamic_loader_api_imports"] = [
+        {"path": "usr/lib/python3.15/site-packages/native.so", "symbol": "dlsym"}
+    ]
+    with pytest.raises(ValueError, match="runtime reachability evidence"):
+        evaluate_release(
+            grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35")),
+            trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
+        )
+
+    broken = evidence()
+    broken["glibc_catopen_evidence"]["dynamic_loader_api_dynamic_string_references"] = [
+        {"path": "usr/lib/python3.15/site-packages/native.so", "symbol": "catopen"}
+    ]
+    with pytest.raises(ValueError, match="runtime reachability evidence"):
+        evaluate_release(
+            grype(gmatch("CVE-2026-146837", "glibc-2.44", "2.44-r35")),
+            trivy(), broken, policy(), identity(), sbom(), dockerfile_raw(),
+        )
+
+
 def test_sqlite_not_affected_requires_cli_absent():
     broken = evidence()
     broken["invariants"]["sqlite_cli_absent"] = False
@@ -413,6 +451,22 @@ def test_sbom_must_bind_exact_runtime_package_versions(package):
     broken["packages"] = [p for p in broken["packages"] if p["name"] != name]
     broken["packages"].append(package)
     with pytest.raises(ValueError, match="exact package"):
+        evaluate_release(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
+
+
+def test_sbom_purl_must_match_exact_spdx_package_identity():
+    broken = sbom()
+    broken["packages"][0]["externalRefs"][0]["referenceLocator"] = (
+        "pkg:apk/wolfi/python-3.15-runtime@3.15.2_git20261211-r0?arch=x86_64"
+    )
+    with pytest.raises(ValueError, match="PURL does not match package identity"):
+        evaluate_release(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
+
+
+def test_sbom_missing_runtime_package_purl_fails_closed():
+    broken = sbom()
+    del broken["packages"][0]["externalRefs"]
+    with pytest.raises(ValueError, match="exact package PURL"):
         evaluate_release(grype(), trivy(), evidence(), policy(), identity(), broken, dockerfile_raw())
 
 
@@ -486,6 +540,7 @@ def test_release_vex_binds_runtime_components_and_justifications():
         "sha256:" + hashlib.sha256(dockerfile_raw()).hexdigest(),
         base_sbom_digest,
         verified_attestation_digest,
+        sbom(),
     )
     assert vex["timestamp"] == p["issued_at"]
     statements = {row["vulnerability"]["name"]: row for row in vex["statements"]}
