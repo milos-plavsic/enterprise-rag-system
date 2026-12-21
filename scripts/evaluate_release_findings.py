@@ -41,6 +41,117 @@ def _canonical_package_type(value: object) -> object:
     return _PACKAGE_TYPE_ALIASES.get(value, value) if isinstance(value, str) else value
 PYTHON_PACKAGE_NAMES = {"python-3.15", "python-3.15-runtime"}
 
+# Release dispositions are deliberately an exact, code-reviewed allowlist.
+# Adding a CVE waiver or fixed claim requires changing this table and reviewing
+# the corresponding evidence and regression tests in the same code change.
+APPROVED_FIXED_DISPOSITIONS = {
+    "CVE-2026-115559": {
+        "package": "python-3.15",
+        "version": "3.15.3_git20261211-r0",
+        "type": "apk",
+        "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
+        "purl_package": "python-3.15-runtime",
+        "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+    },
+    "CVE-2026-16052": {
+        "package": "python-3.15",
+        "version": "3.15.3_git20261211-r0",
+        "type": "apk",
+        "reviewed_against": "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
+        "purl_package": "python-3.15-runtime",
+        "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+    },
+    "CVE-2026-147483": {
+        "package": "python-3.15",
+        "version": "3.15.3_git20261211-r0",
+        "type": "apk",
+        "reviewed_against": "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625",
+        "purl_package": "python-3.15-runtime",
+        "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+        "upstream_patch_commit": "04a2d78c194449a288525b58f071756d183ac625",
+    },
+}
+
+APPROVED_NOT_AFFECTED_DISPOSITIONS = {
+    "CVE-2026-19552": {
+        "package": "python-3.15",
+        "version": "3.15.3_git20261211-r0",
+        "type": "apk",
+        "justification": "vulnerable_code_not_in_execute_path",
+        "purl_package": "python-3.15-runtime",
+        "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+    },
+    "CVE-2026-119586": {
+        "package": "sqlite-libs",
+        "version": "3.55.0-r0",
+        "type": "apk",
+        "justification": "vulnerable_code_not_present",
+    },
+    "CVE-2026-146837": {
+        "package": "glibc-2.44",
+        "version": "2.44-r35",
+        "type": "apk",
+        "justification": "vulnerable_code_not_in_execute_path",
+        "scanner_packages": ["glibc-2.44"],
+    },
+    "CVE-2026-145112": {
+        "package": "glibc-2.44",
+        "version": "2.44-r35",
+        "type": "apk",
+        "justification": "vulnerable_code_not_in_execute_path",
+        "scanner_packages": ["glibc-2.44"],
+    },
+}
+
+
+def _validate_approved_dispositions(
+    entries: object,
+    approved: dict[str, dict],
+    label: str,
+    *,
+    evidence_required: set[str],
+) -> None:
+    """Accept only exact CVE/package scopes explicitly reviewed in code."""
+    if not isinstance(entries, list):
+        raise ValueError(f"{label} CVE dispositions must be a list")
+
+    seen: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise ValueError(f"invalid {label} CVE disposition")
+        identifier = item["id"]
+        expected = approved.get(identifier)
+        if expected is None:
+            raise ValueError(f"unapproved {label} CVE disposition: {identifier}")
+        if identifier in seen:
+            raise ValueError(f"duplicate {label} CVE disposition: {identifier}")
+        seen.add(identifier)
+
+        requires_evidence = identifier in evidence_required
+        expected_fields = {"id", *expected.keys()}
+        if requires_evidence:
+            expected_fields.add("evidence")
+        if set(item) != expected_fields:
+            raise ValueError(
+                f"{label} CVE disposition has missing or unreviewed fields: {identifier}"
+            )
+        for field, expected_value in expected.items():
+            if item.get(field) != expected_value:
+                raise ValueError(
+                    f"{label} CVE disposition differs from reviewed allowlist: "
+                    f"{identifier}.{field}"
+                )
+        if requires_evidence:
+            evidence = item.get("evidence")
+            if not isinstance(evidence, str) or not evidence.strip():
+                raise ValueError(f"{label} CVE disposition lacks required evidence: {identifier}")
+
+    missing = set(approved) - seen
+    if missing:
+        raise ValueError(
+            f"{label} CVE disposition allowlist is incomplete: {', '.join(sorted(missing))}"
+        )
+
 
 def severity(value: object) -> str:
     if not isinstance(value, str) or value.lower() not in SEVERITIES:
@@ -293,8 +404,10 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         raise ValueError("runtime dependency digest missing")
 
     fixed = policy.get("fixed_cves")
-    if not isinstance(fixed, list) or not fixed:
-        raise ValueError("Python fixed-CVE scope missing")
+    _validate_approved_dispositions(
+        fixed, APPROVED_FIXED_DISPOSITIONS, "fixed",
+        evidence_required={"CVE-2026-147483"},
+    )
     fixed_ids = set()
     for item in fixed:
         if not isinstance(item, dict) or item.get("package") not in PYTHON_PACKAGE_NAMES:
@@ -319,8 +432,10 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         fixed_ids.add(item["id"])
 
     not_affected = policy.get("not_affected_cves")
-    if not isinstance(not_affected, list):
-        raise ValueError("not-affected CVE scope missing")
+    _validate_approved_dispositions(
+        not_affected, APPROVED_NOT_AFFECTED_DISPOSITIONS, "not-affected",
+        evidence_required=set(APPROVED_NOT_AFFECTED_DISPOSITIONS),
+    )
     not_affected_ids = set()
     for item in not_affected:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
