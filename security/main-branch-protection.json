@@ -51,19 +51,15 @@
         "app_id": 15368
       },
       {
+        "context": "Evaluate python-alpine-3.25",
+        "app_id": 15368
+      },
+      {
         "context": "Evaluate debian-bookworm",
         "app_id": 15368
       },
       {
         "context": "Evaluate debian-trixie",
-        "app_id": 15368
-      },
-      {
-        "context": "Evaluate docker-hardened-dev",
-        "app_id": 15368
-      },
-      {
-        "context": "Evaluate docker-hardened-alpine",
         "app_id": 15368
       },
       {

@@ -54,10 +54,13 @@ Neither value is a credential. Do not create a PAT/OAT secret as a workaround.
   `contents: read` only. That job builds and executes PR-controlled material
   and does not receive `id-token: write`.
 - Private DHI candidates run in the separate
-  `.github/workflows/dhi-evaluation.yml`. Each candidate has its own static
-  job name matching the required check context. Both jobs have a job-level
-  condition requiring `github.ref == 'refs/heads/main'`; their PR checks are
-  skipped under those exact names while public candidate checks run.
+  `.github/workflows/dhi-evaluation.yml`. Each candidate has its own stable
+  job name. Both jobs have a job-level condition requiring
+  `github.ref == 'refs/heads/main'`; their PR jobs are skipped while public
+  candidate checks run. Skipped PR jobs are not DHI evidence and are
+  intentionally **not** included in the canonical pre-merge branch-protection
+  check list. DHI evaluation is a post-merge release gate, not a pre-merge
+  acceptance claim.
 - DHI entries execute only on a push to protected `main`, or a manually
   dispatched workflow whose selected ref is `main`.
 - Docker's ruleset matches only the exact main-branch OIDC subject above.
@@ -70,8 +73,11 @@ Neither value is a credential. Do not create a PAT/OAT secret as a workaround.
   both pulls, before the local candidate build. That build uses the resolved
   SHA-256 digests with remote pulling disabled.
 
-After creating the connection and variables, push the approved configuration
-to `main` or manually run **DHI base image evaluation (protected main)** with
-the selected ref set to `main`. The public base-image evaluation runs
-separately. A DHI authentication failure is a hard failure; it is not converted
-into a successful skipped or unavailable result.
+After creating the connection and variables, run
+**DHI base image evaluation (protected main)** with the selected ref set to
+`main` (or rely on the protected-main push run after an approved merge).
+Inspect both completed candidate reports before treating DHI as accepted.
+The public base-image evaluation runs separately on each pull request.
+A DHI authentication failure is a hard failure; it is not converted into a
+successful skipped or unavailable result. Do not interpret the skipped PR
+jobs as an evaluation pass.

@@ -39,37 +39,55 @@ is not consumed by the current production workflow.
 ### Exact vulnerability dispositions
 
 The release evaluator consumes the final SPDX SBOM, both raw scanner reports,
-the OCI identity receipt and runtime evidence. It accepts only the following
-exact package/version scopes:
+the OCI identity receipt and runtime evidence. The active policy is
+`security/chainguard-python-runtime.json`; its accepted scopes are deliberately
+exact:
 
-- **Fixed:** CVE-2026-115559 and CVE-2026-16052 for the reviewed CPython
-  3.15.3 package. The official [Python 3.15.3 changelog](https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3)
-  records both fixes. The SBOM binds the runtime package to the source commit
-  above.
+- **Fixed:** CVE-2026-115559, CVE-2026-16052 and CVE-2026-147483 for the
+  reviewed CPython 3.15.3 package. The first two are recorded in the official
+  [Python 3.15.3 changelog](https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3).
+  CVE-2026-147483 uses the exact upstream CPython patch commit
+  `04a2d78c194449a288525b58f071756d183ac625`; the build verifies the original
+  stdlib blob, removes stale bytecode, installs the patched module and runs
+  the duplicate-Content-Length regression tests.
 - **Not affected:** CVE-2026-19552 for CPython 3.15.3 only when AST analysis
   finds no call to `ssl.get_server_certificate` in either application source
   or installed dependency Python source. The evidence hashes both inventories.
-  The vulnerability is specifically about that API failing to verify
-  certificate identity; see the [Python security announcement](https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/).
 - **Not affected:** CVE-2026-119586 for `sqlite-libs=3.55.0-r0` only while
-  the runtime proves the affected SQLite `.recover` CLI is absent. The
-  runtime evidence checks that no `sqlite3` executable is present.
+  the runtime proves the affected SQLite `.recover` CLI is absent.
+- **Image-specific not affected, not package-fixed:** CVE-2026-146837
+  (High) for glibc 2.44-r35. The GNU and Chainguard advisories still identify
+  this package version as affected/pending an upstream fix. The release policy
+  does not claim that the package is fixed. It records a product-level
+  `vulnerable_code_not_in_execute_path` disposition for this exact image
+  only: the immutable runtime rootfs scan examines all 167 ELF files and
+  finds no undefined `catopen` imports, no non-libc `catopen` dynamic-string
+  references and no ELF omitted from dynamic-section scanning. The image and
+  production Compose configuration pin `LANG` and `LC_ALL` to `C.UTF-8`,
+  and network-facing requests cannot change the process environment. This
+  remains a high-severity residual disposition requiring independent review;
+  re-evaluate it whenever the image, runtime binaries, application/dependency
+  code or locale configuration changes, and replace it with the vendor-fixed
+  package once available.
+- **Image-specific not affected:** CVE-2026-145112 for glibc 2.44-r35.
+  Its regex callers are limited to ncurses `libform` libraries that the
+  application does not map or load; the runtime scan and process-map evidence
+  are required for this exact disposition.
 
-No broad CVE suppression is permitted. Every other Grype or Trivy finding,
-including low and medium findings, remains unresolved and blocks the release
-gate. The evaluator verifies exact package aliases, package versions, SBOM
-source identity, runtime invariants and OCI scanner identity. Its decision
-artifact hashes both scanner reports, the runtime evidence, policy, image
-identity, SBOM and decision generator. The release OpenVEX contains the exact
+No broad CVE suppression is permitted. Any finding outside these exact
+package/version/type scopes remains unresolved and blocks the release gate.
+The evaluator verifies exact package aliases, package versions, SBOM source
+identity, runtime invariants and OCI scanner identity. Its decision artifact
+hashes both scanner reports, the runtime evidence, policy, image identity,
+SBOM and decision generator. The release OpenVEX contains the exact
 fixed and not-affected statements above; the manifest-bound
 `rag-release-decisions.json` remains authoritative for every scanner row.
 
 ## Comparative evaluation
 
-The non-release **Base image evaluation** workflow currently collects isolated
-evidence for six candidates: Alpine current, Debian Bookworm, Debian Trixie,
-Docker Hardened Python 3.12 Debian development/runtime, Docker Hardened Python
-3.12 Alpine development/runtime, and Chainguard Python `latest-dev`. The
+The non-release **Base image evaluation** workflow collects isolated
+evidence for five public candidates: Alpine current, Python Alpine 3.25,
+Debian Bookworm, Debian Trixie and Chainguard Python `latest-dev`. The
 Chainguard development candidate is not the same artifact as the production
 `latest` minimal runtime. Aligning the matrix with the production multi-stage
 Chainguard runtime is a remaining evaluation task; a passing development-image
@@ -84,13 +102,21 @@ collecting negative evidence even when no candidate passes. It does not publish
 images, request registry secrets, sign artifacts or replace the production
 gate.
 
-Docker Hardened Images are evaluated only from protected-main push or
-workflow-dispatch runs. Pull-request matrix jobs are skipped, retaining their
-required check names without exposing registry credentials to PR-controlled
-code. On main, the workflow exchanges GitHub's OIDC identity for a five-minute
-Docker token and pulls both DHI stages before building from the resolved
-digests. No PAT or OAT is stored in GitHub. The one-time Docker organization
-connection and repository variables are documented in [DHI OIDC setup](DHI_OIDC.md).
+Docker Hardened Images are evaluated by the separate
+**DHI base image evaluation (protected main)** workflow. Its jobs require
+`refs/heads/main`, receive the narrowly scoped GitHub OIDC permission, and
+are deliberately skipped on pull requests. A skipped PR job is not DHI
+evidence and must not be treated as a successful pre-merge DHI build. The
+canonical required-check policy therefore requires the five public candidates
+that actually execute on PRs and does not list either private DHI job.
+The DHI workflow is a **post-merge release gate**: do not approve a production
+release or promote the candidate until both DHI jobs have completed
+successfully on protected `main` and their build, runtime, deployment smoke,
+scan, image-identity and SBOM evidence has been inspected. On main, the
+workflow exchanges GitHub's OIDC identity for a five-minute Docker token and
+pulls both DHI stages before building from the resolved digests. No PAT or
+OAT is stored in GitHub. The one-time Docker organization connection and
+repository variables are documented in [DHI OIDC setup](DHI_OIDC.md).
 A failed authentication remains a failed evaluation, never a pass or an
 assumption that an unavailable image is safe. See the
 [DHI Python guide](https://hub.docker.com/hardened-images/catalog/dhi/python/guides)
