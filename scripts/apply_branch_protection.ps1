@@ -347,7 +347,7 @@ if ($SelfTest) {
         @{ Name = "policy_conversation_resolution_false"; Apply = { param($x) $x.required_conversation_resolution = $false } },
         @{ Name = "policy_missing_restrictions"; Apply = { param($x) $null = $x.PSObject.Properties.Remove("restrictions") } },
         @{ Name = "policy_push_restrictions_added"; Apply = { param($x) $x.restrictions = [pscustomobject]@{ users = @("unexpected"); teams = @(); apps = @() } } },
-        @{ Name = "policy_bypass_actor_added"; Apply = { param($x) $x.required_pull_request_reviews.bypass_pull_request_allowances = [pscustomobject]@{ users = @(); teams = @(); apps = @("unexpected") } } }
+        @{ Name = "policy_bypass_actor_added"; Apply = { param($x) $x.required_pull_request_reviews | Add-Member -NotePropertyName bypass_pull_request_allowances -NotePropertyValue ([pscustomobject]@{ users = @(); teams = @(); apps = @("unexpected") }) } }
     )
     foreach ($Case in $PolicyCases) {
         $CandidatePolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json
