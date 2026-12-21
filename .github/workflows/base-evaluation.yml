@@ -16,7 +16,7 @@ defaults:
 jobs:
   evaluate:
     name: Evaluate ${{ matrix.name }}
-    # Matrix check names remain stable. DHI steps are gated individually below.
+    # Public candidate evaluations do not receive private registry credentials or OIDC tokens.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

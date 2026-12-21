@@ -52,9 +52,10 @@ Neither value is a credential. Do not create a PAT/OAT secret as a workaround.
   `contents: read` only. That job builds and executes PR-controlled material
   and does not receive `id-token: write`.
 - Private DHI candidates run in the separate
-  `.github/workflows/dhi-evaluation.yml`. The OIDC-capable matrix job has a
-  job-level condition requiring `github.ref == 'refs/heads/main'`; its PR
-  check contexts are skipped successfully while public candidate checks run.
+  `.github/workflows/dhi-evaluation.yml`. Each candidate has its own static
+  job name matching the required check context. Both jobs have a job-level
+  condition requiring `github.ref == 'refs/heads/main'`; their PR checks are
+  skipped under those exact names while public candidate checks run.
 - DHI entries execute only on a push to protected `main`, or a manually
   dispatched workflow whose selected ref is `main`.
 - Docker's ruleset matches only the exact main-branch OIDC subject above.

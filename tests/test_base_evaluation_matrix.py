@@ -220,6 +220,10 @@ def test_dhi_auth_is_oidc_only_pull_only_and_limited_to_protected_main() -> None
     assert "REGISTRY_TOKEN" not in workflow
     assert "DOCKERHUB_TOKEN" not in workflow
     assert "id-token: write" not in public_workflow
+    assert "startsWith(docker-hardened" not in workflow
+    assert "${{ docker-hardened-" not in workflow
+    assert "refs/heads/main" in workflow
+    assert "matrix" not in workflow
 
 
 def test_dhi_token_is_removed_immediately_after_pulls_before_local_build() -> None:
