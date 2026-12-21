@@ -7,6 +7,7 @@ from rag_service import (
     TokenAuthenticator, reciprocal_rank_fusion,
 )
 from conftest import auth, TOKENS
+import rag_service
 
 def test_health(client):
     assert client.get("/health").json() == {"status":"ok"}
@@ -281,3 +282,52 @@ def test_duplicate_rbac_role_mapping_is_rejected(environment):
     policy.write_text(raw.replace('"roles":', '"roles":{},"roles":', 1), encoding="utf-8")
     with pytest.raises(ValueError, match="duplicate JSON object key"):
         EnterpriseRAG(environment)
+
+
+
+def test_remote_model_transport_enforces_tls12_minimum(monkeypatch):
+    monkeypatch.setenv("RAG_LLM_ENDPOINT", "https://model.example.test/v1")
+    monkeypatch.setenv("RAG_LLM_MODEL", "test-model")
+    monkeypatch.setenv("RAG_ALLOW_REMOTE_LLM", "true")
+    monkeypatch.delenv("RAG_LLM_API_KEY", raising=False)
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, amount):
+            return (
+                b'{"choices":[{"message":{"content":'
+                b'"{\\"answer\\":\\"grounded\\",\\"citations\\":[\\"doc-1\\"]}"}}]}'
+            )
+
+    class Opener:
+        def open(self, request, timeout):
+            assert request.full_url == "https://model.example.test/v1/chat/completions"
+            assert timeout == 15
+            return Response()
+
+    def fake_build_opener(*handlers):
+        https_handler = next(
+            handler for handler in handlers
+            if isinstance(handler, rag_service.HTTPSHandler)
+        )
+        captured["context"] = https_handler._context
+        return Opener()
+
+    monkeypatch.setattr(rag_service, "build_opener", fake_build_opener)
+    result = {
+        "citations": [{"id": "doc-1", "source": "fixture"}],
+        "evidence": [{"id": "doc-1", "text": "trusted fixture text"}],
+    }
+    rag_service._request_model_answer("fixture question", result)
+
+    context = captured["context"]
+    assert context.minimum_version == rag_service.ssl.TLSVersion.TLSv1_2
+    assert context.check_hostname is True
+    assert context.verify_mode == rag_service.ssl.CERT_REQUIRED
+    assert result["status"] == "generated_unverified"
