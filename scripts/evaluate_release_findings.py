@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 if __package__:
     from .strict_json import loads as strict_json_loads
@@ -28,7 +29,7 @@ else:
 
 SEVERITIES = {"negligible", "low", "medium", "high", "critical", "unknown"}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
-SPDX_APK_PURL = re.compile(r"pkg:apk/wolfi/([A-Za-z0-9._+-]+)@([^?]+)\?arch=x86_64\Z")
+SPDX_APK_PURL = re.compile(r"pkg:apk/wolfi/([A-Za-z0-9._+-]+)@([^?]+)\?(.+)\Z")
 PACKAGE_TYPES = {"apk", "wolfi"}
 # The policy describes the package-manager family. Grype and Trivy can label
 # APK-family entries as apk, alpine, or wolfi; only these reviewed aliases are
@@ -61,12 +62,12 @@ def _sbom_packages(sbom: dict) -> set[tuple[str, str]]:
     return result
 
 
-def _sbom_package_purls(sbom: dict) -> set[str]:
-    """Return unique APK PURLs whose identity is bound to their SPDX package."""
+def _sbom_package_purls(sbom: dict) -> dict[tuple[str, str], str]:
+    """Map package identity to its exact, architecture-qualified SPDX PURL."""
     packages = sbom.get("packages")
     if not isinstance(packages, list) or not packages:
         raise ValueError("SPDX SBOM packages missing")
-    result: set[str] = set()
+    result: dict[tuple[str, str], str] = {}
     for package in packages:
         if not isinstance(package, dict):
             raise ValueError("invalid SPDX package entry")
@@ -85,16 +86,29 @@ def _sbom_package_purls(sbom: dict) -> set[str]:
                 continue
             match = SPDX_APK_PURL.fullmatch(locator)
             if match is None:
-                raise ValueError("SPDX package PURL is malformed or has an unreviewed qualifier")
+                raise ValueError("SPDX package PURL is malformed")
+            try:
+                qualifier_pairs = parse_qsl(match.group(3), keep_blank_values=True, strict_parsing=True)
+            except ValueError as exc:
+                raise ValueError("SPDX package PURL qualifiers are malformed") from exc
+            qualifiers = dict(qualifier_pairs)
+            if (
+                len(qualifier_pairs) != len(qualifiers)
+                or set(qualifiers) - {"arch", "distro"}
+                or qualifiers.get("arch") != "x86_64"
+                or ("distro" in qualifiers and not qualifiers["distro"].startswith("wolfi"))
+            ):
+                raise ValueError("SPDX package PURL has unreviewed architecture or qualifiers")
+            identity = (match.group(1), match.group(2))
             if (
                 ref.get("referenceCategory") != "PACKAGE-MANAGER"
-                or package.get("name") != match.group(1)
-                or package.get("versionInfo") != match.group(2)
+                or package.get("name") != identity[0]
+                or package.get("versionInfo") != identity[1]
             ):
                 raise ValueError("SPDX package PURL does not match package identity")
-            if locator in result:
-                raise ValueError("duplicate SPDX package PURL")
-            result.add(locator)
+            if identity in result:
+                raise ValueError("duplicate SPDX package PURL identity")
+            result[identity] = locator
     return result
 
 
@@ -174,9 +188,8 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     for name, version in expected_runtime_packages.items():
         if (name, version) not in packages:
             raise ValueError(f"runtime SBOM does not contain exact package {name}={version}")
-        expected_purl = f"pkg:apk/wolfi/{name}@{version}?arch=x86_64"
-        if expected_purl not in sbom_purls:
-            raise ValueError(f"runtime SBOM does not contain exact package PURL {expected_purl}")
+        if (name, version) not in sbom_purls:
+            raise ValueError(f"runtime SBOM does not contain exact package PURL for {name}={version}")
     forbidden_packages = {"busybox", "bash", "pip", "setuptools", "uv"}
     present_forbidden = sorted(name for name, _ in packages if name.lower() in forbidden_packages)
     if present_forbidden:
@@ -509,13 +522,16 @@ def release_vex(
     for scope, status in scopes:
         packages = scope.get("packages", [scope.get("package")])
         purl_package = scope.get("purl_package")
-        purls = [
-            f"pkg:apk/wolfi/{purl_package or package}@{scope['version']}?arch=x86_64"
-            for package in sorted(packages)
-        ]
-        for purl in purls:
-            if purl not in sbom_purls:
-                raise ValueError(f"release VEX PURL is not present in runtime SBOM: {purl}")
+        purls = []
+        for package in sorted(packages):
+            package_identity = (purl_package or package, scope["version"])
+            purl = sbom_purls.get(package_identity)
+            if purl is None:
+                raise ValueError(
+                    "release VEX component is not present in runtime SBOM: "
+                    f"{package_identity[0]}={package_identity[1]}"
+                )
+            purls.append(purl)
         statement = {
             "vulnerability": {
                 "@id": "https://www.cve.org/CVERecord?id=" + scope["id"],
