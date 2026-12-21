@@ -69,6 +69,11 @@ APPROVED_FIXED_DISPOSITIONS = {
         "purl_package": "python-3.15-runtime",
         "scanner_packages": ["python-3.15", "python-3.15-runtime"],
         "upstream_patch_commit": "04a2d78c194449a288525b58f071756d183ac625",
+        "evidence": (
+            "The exact upstream CPython fix is backported to the pinned CPython 3.15.3 stdlib "
+            "after verifying the original Lib/http/client.py Git blob. Runtime regression tests "
+            "prove conflicting Content-Length values are rejected and identical duplicates remain accepted."
+        ),
     },
 }
 
@@ -80,12 +85,21 @@ APPROVED_NOT_AFFECTED_DISPOSITIONS = {
         "justification": "vulnerable_code_not_in_execute_path",
         "purl_package": "python-3.15-runtime",
         "scanner_packages": ["python-3.15", "python-3.15-runtime"],
+        "evidence": (
+            "The application and installed dependency Python sources contain no call to "
+            "ssl.get_server_certificate; the runtime evidence hashes both source inventories "
+            "and verifies this condition."
+        ),
     },
     "CVE-2026-119586": {
         "package": "sqlite-libs",
         "version": "3.55.0-r0",
         "type": "apk",
         "justification": "vulnerable_code_not_present",
+        "evidence": (
+            "The vulnerability is in the SQLite shell .recover command; the runtime image "
+            "has sqlite-libs but no sqlite3 executable."
+        ),
     },
     "CVE-2026-146837": {
         "package": "glibc-2.44",
@@ -94,6 +108,24 @@ APPROVED_NOT_AFFECTED_DISPOSITIONS = {
         "justification": "vulnerable_code_not_in_execute_path",
         "purl_package": "glibc-2.44",
         "scanner_packages": ["glibc-2.44"],
+        "evidence": (
+            "The upstream GNU C Library advisory GLIBC-SA-2026-0035 and Chainguard advisory "
+            "CGA-xmhc-x696-2775 list glibc-2.44 2.44-r35 as affected, with vendor status pending "
+            "upstream fix; this is not a package-level fix claim. The product-level not_affected "
+            "disposition is limited to this exact image: the immutable runtime rootfs scanner "
+            "inspects every ELF, including consumer executables and shared objects that depend "
+            "on libc, for undefined catopen imports and catopen dynamic strings. This catches a "
+            "consumer performing dlsym(\\"catopen\\") because the literal lookup name is present "
+            "in the consumer ELF; generic dlopen/dlsym imports and strings are recorded as "
+            "contextual evidence but are not themselves treated as catopen lookups. The libc "
+            "provider's own defined catopen symbol is separately identified rather than mistaken "
+            "for an application lookup. Any consumer catopen import or lookup string, or any ELF "
+            "omitted from the dynamic-section scan, fails the disposition. LANG and LC_ALL are "
+            "pinned to C.UTF-8 in the image and production Compose service, and network-facing "
+            "requests cannot change the process environment. Re-evaluate this disposition whenever "
+            "the image, runtime binaries, application/dependency code, or locale configuration "
+            "changes, and replace it with the vendor-fixed package once available."
+        ),
     },
     "CVE-2026-145112": {
         "package": "glibc-2.44",
@@ -102,8 +134,29 @@ APPROVED_NOT_AFFECTED_DISPOSITIONS = {
         "justification": "vulnerable_code_not_in_execute_path",
         "purl_package": "glibc-2.44",
         "scanner_packages": ["glibc-2.44"],
+        "evidence": (
+            "The immutable runtime scan finds regcomp/regexec callers only in ncurses "
+            "libform.so.6.6 and libformw.so.6.6. The production API and worker modules are "
+            "explicitly imported before the process map is inspected; neither caller library "
+            "is mapped. The complete application source is audited to exclude curses imports, "
+            "ncurses/libform references, and dynamic-library loader calls. The vulnerability's "
+            "glibc regex path is therefore not loaded or executed by the service process."
+        ),
     },
 }
+
+APPROVED_REVIEWED_SOURCES = [
+    "https://docs.python.org/3.15/whatsnew/changelog.html#python-3-15-3",
+    "https://images.chainguard.dev/directory/image/python/sbom",
+    "https://www.cve.org/CVERecord?id=CVE-2026-19552",
+    "https://www.cve.org/CVERecord?id=CVE-2026-119586",
+    "https://mail.python.org/archives/list/security-announce@python.org/message/SXBD6BGHDBTGM4KSUMQEWYIQ5RO4BQ76/",
+    "https://github.com/python/cpython/commit/04a2d78c194449a288525b58f071756d183ac625",
+    "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0034;hb=HEAD",
+    "https://www.cve.org/CVERecord?id=CVE-2026-146837",
+    "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0035;hb=HEAD",
+    "https://advisories.cgr.dev/chainguard/v3/osv/CGA-xmhc-x696-2775.json",
+]
 
 
 def _validate_approved_dispositions(
@@ -408,7 +461,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     fixed = policy.get("fixed_cves")
     _validate_approved_dispositions(
         fixed, APPROVED_FIXED_DISPOSITIONS, "fixed",
-        evidence_required={"CVE-2026-147483"},
+        evidence_required=set(),
     )
     fixed_ids = set()
     for item in fixed:
@@ -436,7 +489,7 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
     not_affected = policy.get("not_affected_cves")
     _validate_approved_dispositions(
         not_affected, APPROVED_NOT_AFFECTED_DISPOSITIONS, "not-affected",
-        evidence_required=set(APPROVED_NOT_AFFECTED_DISPOSITIONS),
+        evidence_required=set(),
     )
     not_affected_ids = set()
     for item in not_affected:
@@ -472,8 +525,8 @@ def _policy(policy: dict, evidence: dict, sbom: dict) -> tuple[dict, set[tuple[s
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"policy issuer metadata missing: {field}")
     reviewed = policy.get("reviewed_against")
-    if not isinstance(reviewed, list) or not reviewed or any(not isinstance(x, str) or not x.startswith("https://") for x in reviewed):
-        raise ValueError("policy review sources missing")
+    if reviewed != APPROVED_REVIEWED_SOURCES:
+        raise ValueError("policy review sources differ from the exact reviewed source allowlist")
     return policy, packages
 
 
