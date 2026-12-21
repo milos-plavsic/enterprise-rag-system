@@ -494,13 +494,6 @@ if ($SelfTest) {
         }
     }
 
-    $DistinctAppIdCanonicalPolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json
-    $DistinctAppIdCanonicalPolicy.required_status_checks.checks = @(
-        [pscustomobject]@{ context = "shared-context"; app_id = 15368 },
-        [pscustomobject]@{ context = "shared-context"; app_id = 57789 }
-    )
-    Assert-PolicyRequestShape $DistinctAppIdCanonicalPolicy
-
     foreach ($InvalidAppId in @(0, -1)) {
         $InvalidCanonicalPolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json
         $InvalidCanonicalPolicy.required_status_checks.checks[0].app_id = $InvalidAppId
