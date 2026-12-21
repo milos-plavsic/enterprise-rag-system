@@ -19,7 +19,7 @@ def test_source_inventory_hashes_relative_paths_and_contents(tmp_path, monkeypat
 def test_source_inventory_accepts_explicit_installed_dependency_root(tmp_path):
     dependency_root = tmp_path / "site-packages"
     dependency_root.mkdir()
-    (dependency_root / "dependency.py").write_text("import ssl\\n")
+    (dependency_root / "dependency.py").write_text("import ssl\n")
     digest, source = reachability.source_inventory(dependency_root)
     assert digest.startswith("sha256:")
     assert "import ssl" in source
@@ -41,16 +41,16 @@ def test_ssl_get_server_certificate_is_detected_in_source():
     "source",
     [
         # An API reference assigned to an alias is still a reachable code path.
-        "import ssl\\ncertificate_getter = ssl.get_server_certificate\\ncertificate_getter((\"example.com\", 443))",
-        "import ssl as tls\\nfetch_certificate = tls.get_server_certificate\\nfetch_certificate((\"example.com\", 443))",
-        "from ssl import get_server_certificate as fetch_certificate\\nfetch_certificate((\"example.com\", 443))",
-        "import ssl\\nfetch_certificate = getattr(ssl, \"get_server_certificate\")\\nfetch_certificate((\"example.com\", 443))",
+        "import ssl\ncertificate_getter = ssl.get_server_certificate\ncertificate_getter((\"example.com\", 443))",
+        "import ssl as tls\nfetch_certificate = tls.get_server_certificate\nfetch_certificate((\"example.com\", 443))",
+        "from ssl import get_server_certificate as fetch_certificate\nfetch_certificate((\"example.com\", 443))",
+        "import ssl\nfetch_certificate = getattr(ssl, \"get_server_certificate\")\nfetch_certificate((\"example.com\", 443))",
         # Computed names are unprovable by a source-only inventory and must fail closed.
-        "import ssl\\nname = \"get_server_\" + \"certificate\"\\nfetch_certificate = getattr(ssl, name)",
-        "import ssl\\nfetch_certificate = getattr(ssl, runtime_selected_attribute)",
+        "import ssl\nname = \"get_server_\" + \"certificate\"\nfetch_certificate = getattr(ssl, name)",
+        "import ssl\nfetch_certificate = getattr(ssl, runtime_selected_attribute)",
         # String-based lookup and star import must not bypass the inventory.
-        "import ssl\\nfetch_certificate = vars(ssl)[\"get_server_certificate\"]",
-        "from ssl import *\\nfetch_certificate((\"example.com\", 443))",
+        "import ssl\nfetch_certificate = vars(ssl)[\"get_server_certificate\"]",
+        "from ssl import *\nfetch_certificate((\"example.com\", 443))",
     ],
 )
 def test_ssl_get_server_certificate_aliases_and_dynamic_lookup_fail_closed(source):
