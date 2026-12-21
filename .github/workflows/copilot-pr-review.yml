@@ -62,6 +62,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REVIEW_HEAD: ${{ github.sha }}
+          GH_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
           prompt="$(cat <<'PROMPT'
