@@ -59,3 +59,62 @@ def test_required_checks_cover_pr_executed_python_and_public_base_jobs() -> None
         "Private DHI jobs run only on protected main and are post-merge release "
         "gates; skipped pull-request jobs must not masquerade as pre-merge evidence."
     )
+
+EXPECTED_CHECKS = {
+    "tests (3.11)": 15368,
+    "tests (3.12)": 15368,
+    "tests (3.13)": 15368,
+    "tests (3.14)": 15368,
+    "tests (3.15)": 15368,
+    "static": 15368,
+    "CodeQL (Python)": 15368,
+    "CodeQL": 57789,
+    "CodeQL original TLS regression gate": 15368,
+    "image": 15368,
+    "reference": 15368,
+    "Evaluate alpine-current": 15368,
+    "Evaluate python-alpine-3.25": 15368,
+    "Evaluate debian-bookworm": 15368,
+    "Evaluate debian-trixie": 15368,
+    "Evaluate chainguard-dev": 15368
+}
+ROOT = Path(__file__).resolve().parents[1]
+DHI_WORKFLOW = ROOT / ".github" / "workflows" / "dhi-evaluation.yml"
+
+
+def test_required_checks_match_the_exact_pull_request_check_contract() -> None:
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    checks = policy["required_status_checks"]["checks"]
+
+    assert len(checks) == len(EXPECTED_CHECKS)
+    actual = {check["context"]: check["app_id"] for check in checks}
+    assert actual == EXPECTED_CHECKS
+    assert len(actual) == len(checks), "Required check contexts must be unique."
+
+
+def test_canonical_policy_cannot_weaken_branch_protection_controls() -> None:
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    reviews = policy["required_pull_request_reviews"]
+
+    assert policy["required_status_checks"]["strict"] is True
+    assert policy["enforce_admins"] is True
+    assert reviews["dismiss_stale_reviews"] is True
+    assert reviews["required_approving_review_count"] >= 1
+    assert reviews["require_last_push_approval"] is True
+    assert isinstance(reviews["require_code_owner_reviews"], bool)
+    assert policy["required_linear_history"] is True
+    assert policy["allow_force_pushes"] is False
+    assert policy["allow_deletions"] is False
+    assert policy["required_conversation_resolution"] is True
+    assert policy["restrictions"] is None
+    assert policy["block_creations"] is False
+    assert policy["lock_branch"] is False
+    assert policy["allow_fork_syncing"] is False
+
+
+def test_private_dhi_evaluations_are_main_only_not_pr_required_checks() -> None:
+    workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
+    for context in ("Evaluate docker-hardened-dev", "Evaluate docker-hardened-alpine"):
+        job_block = workflow.split(f"name: {context}", maxsplit=1)[1].split("\n  ", maxsplit=1)[0]
+        assert "if: github.ref == 'refs/heads/main'" in job_block
+        assert context not in EXPECTED_CHECKS

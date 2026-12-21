@@ -58,7 +58,61 @@ function Assert-PolicyRequestShape {
         [Parameter(Mandatory = $true)] [object]$Policy
     )
 
-    $StatusChecks = $Policy.required_status_checks
+    # Fail closed before the GitHub PUT. Do not rely on PowerShell's [bool]
+    # coercion: a missing value, null, or non-empty string must never silently
+    # become an apparently valid policy value.
+    $StatusChecks = Get-RequiredPropertyValue $Policy "required_status_checks" "canonical policy"
+    $Strict = Get-RequiredPropertyValue $StatusChecks "strict" "canonical policy.required_status_checks"
+    if ($Strict -isnot [bool] -or $Strict -ne $true) {
+        throw "Invalid canonical policy: required_status_checks.strict must be Boolean true."
+    }
+
+    $RootBooleanControls = @(
+        @{ Name = "enforce_admins"; Expected = $true },
+        @{ Name = "required_linear_history"; Expected = $true },
+        @{ Name = "allow_force_pushes"; Expected = $false },
+        @{ Name = "allow_deletions"; Expected = $false },
+        @{ Name = "block_creations"; Expected = $false },
+        @{ Name = "required_conversation_resolution"; Expected = $true },
+        @{ Name = "lock_branch"; Expected = $false },
+        @{ Name = "allow_fork_syncing"; Expected = $false }
+    )
+    foreach ($Control in $RootBooleanControls) {
+        $Value = Get-RequiredPropertyValue $Policy $Control.Name "canonical policy"
+        if ($Value -isnot [bool] -or $Value -ne [bool]$Control.Expected) {
+            throw "Invalid canonical policy: $($Control.Name) must be Boolean $($Control.Expected)."
+        }
+    }
+
+    $Reviews = Get-RequiredPropertyValue $Policy "required_pull_request_reviews" "canonical policy"
+    $ReviewBooleanControls = @(
+        @{ Name = "dismiss_stale_reviews"; Expected = $true },
+        @{ Name = "require_code_owner_reviews"; Expected = $false },
+        @{ Name = "require_last_push_approval"; Expected = $true }
+    )
+    foreach ($Control in $ReviewBooleanControls) {
+        $Value = Get-RequiredPropertyValue $Reviews $Control.Name "canonical policy.required_pull_request_reviews"
+        if ($Value -isnot [bool] -or $Value -ne [bool]$Control.Expected) {
+            throw "Invalid canonical policy: required_pull_request_reviews.$($Control.Name) must be Boolean $($Control.Expected)."
+        }
+    }
+    $Approvals = Get-RequiredPropertyValue $Reviews "required_approving_review_count" "canonical policy.required_pull_request_reviews"
+    if (($Approvals -isnot [int] -and $Approvals -isnot [long]) -or $Approvals -lt 1) {
+        throw "Invalid canonical policy: at least one approving review must be required."
+    }
+
+    # Explicit null is required so an incomplete payload cannot accidentally
+    # preserve an old push-restriction configuration.
+    $RestrictionsProperty = $Policy.PSObject.Properties["restrictions"]
+    if ($null -eq $RestrictionsProperty -or $null -ne $RestrictionsProperty.Value) {
+        throw "Invalid canonical policy: restrictions must be explicitly null."
+    }
+
+    # Never allow a policy payload to introduce actors who can bypass review
+    # requirements or dismiss reviews.
+    Assert-NoActors "canonical dismissal restrictions" (Get-OptionalPropertyValue $Reviews "dismissal_restrictions")
+    Assert-NoActors "canonical pull-request bypass allowances" (Get-OptionalPropertyValue $Reviews "bypass_pull_request_allowances")
+
     $HasContexts = $null -ne $StatusChecks.PSObject.Properties["contexts"]
     $HasChecks = $null -ne $StatusChecks.PSObject.Properties["checks"]
 
@@ -95,7 +149,6 @@ function Assert-PolicyRequestShape {
         Get-ValidatedStatusCheckKeys $Checks "canonical required status checks" | Out-Null
     }
 }
-
 function Get-ValidatedStatusCheckKeys {
     param(
         [Parameter(Mandatory = $true)] [object]$Checks,
@@ -280,6 +333,36 @@ if ($SelfTest) {
     $BranchFixture = [pscustomobject]@{ protected = $true }
 
     Assert-BranchProtectionMatchesPolicy $Expected $Fixture $BranchFixture
+
+    $PolicyCases = @(
+        @{ Name = "policy_strict_false"; Apply = { param($x) $x.required_status_checks.strict = $false } },
+        @{ Name = "policy_admin_enforcement_false"; Apply = { param($x) $x.enforce_admins = $false } },
+        @{ Name = "policy_missing_admin_enforcement"; Apply = { param($x) $null = $x.PSObject.Properties.Remove("enforce_admins") } },
+        @{ Name = "policy_stale_reviews_false"; Apply = { param($x) $x.required_pull_request_reviews.dismiss_stale_reviews = $false } },
+        @{ Name = "policy_zero_approvals"; Apply = { param($x) $x.required_pull_request_reviews.required_approving_review_count = 0 } },
+        @{ Name = "policy_latest_push_approval_false"; Apply = { param($x) $x.required_pull_request_reviews.require_last_push_approval = $false } },
+        @{ Name = "policy_linear_history_false"; Apply = { param($x) $x.required_linear_history = $false } },
+        @{ Name = "policy_force_pushes_true"; Apply = { param($x) $x.allow_force_pushes = $true } },
+        @{ Name = "policy_deletions_true"; Apply = { param($x) $x.allow_deletions = $true } },
+        @{ Name = "policy_conversation_resolution_false"; Apply = { param($x) $x.required_conversation_resolution = $false } },
+        @{ Name = "policy_missing_restrictions"; Apply = { param($x) $null = $x.PSObject.Properties.Remove("restrictions") } },
+        @{ Name = "policy_push_restrictions_added"; Apply = { param($x) $x.restrictions = [pscustomobject]@{ users = @("unexpected"); teams = @(); apps = @() } } },
+        @{ Name = "policy_bypass_actor_added"; Apply = { param($x) $x.required_pull_request_reviews.bypass_pull_request_allowances = [pscustomobject]@{ users = @(); teams = @(); apps = @("unexpected") } } }
+    )
+    foreach ($Case in $PolicyCases) {
+        $CandidatePolicy = $Expected | ConvertTo-Json -Depth 20 | ConvertFrom-Json
+        & $Case.Apply $CandidatePolicy
+        $Rejected = $false
+        try {
+            Assert-PolicyRequestShape $CandidatePolicy
+        }
+        catch {
+            $Rejected = $true
+        }
+        if (-not $Rejected) {
+            throw "Self-test failed: canonical policy preflight accepted weakened/malformed field '$($Case.Name)'."
+        }
+    }
 
     $Cases = @(
         @{ Name = "strict"; Apply = { param($x) $x.required_status_checks.strict = -not $x.required_status_checks.strict } },
