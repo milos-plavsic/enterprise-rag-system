@@ -96,16 +96,20 @@ def test_scan_checks_consumer_elf_linked_to_libc_for_lookup_strings(tmp_path, mo
             archive.addfile(info, io.BytesIO(payload))
 
     symbols = {
-        "elf-1": "Symbol table '.dynsym' contains 1 entries:\\n"
-                 " 1: 0000000000000000 0 FUNC GLOBAL DEFAULT UND dlsym@GLIBC_2.34 (2)\\n",
-        "elf-2": "Symbol table '.dynsym' contains 1 entries:\\n"
-                 " 1: 0000000000001000 120 FUNC GLOBAL DEFAULT 12 catopen@@GLIBC_2.2.5\\n",
+        "elf-1": """Symbol table '.dynsym' contains 1 entries:
+ 1: 0000000000000000 0 FUNC GLOBAL DEFAULT UND dlsym@GLIBC_2.34 (2)
+""",
+        "elf-2": """Symbol table '.dynsym' contains 1 entries:
+ 1: 0000000000001000 120 FUNC GLOBAL DEFAULT 12 catopen@@GLIBC_2.2.5
+""",
     }
     dynamics = {
-        "elf-1": "Dynamic section at offset 0x0 contains 1 entry:\\n"
-                 " 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]\\n",
-        "elf-2": "Dynamic section at offset 0x0 contains 1 entry:\\n"
-                 " 0x000000000000000e (SONAME) Library soname: [libc.so.6]\\n",
+        "elf-1": """Dynamic section at offset 0x0 contains 1 entry:
+ 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]
+""",
+        "elf-2": """Dynamic section at offset 0x0 contains 1 entry:
+ 0x000000000000000e (SONAME) Library soname: [libc.so.6]
+""",
     }
     monkeypatch.setattr(reachability.shutil, "which", lambda _: "/usr/bin/readelf")
 
