@@ -18,9 +18,10 @@ jobs:
     name: Review exact PR head with Copilot CLI
     if: github.repository == 'milos-plavsic/enterprise-rag-system'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     permissions:
       contents: read
+      pull-requests: read
       copilot-requests: write
     steps:
       - name: Checkout exact pushed commit
@@ -44,6 +45,7 @@ jobs:
       - name: Verify reviewed commit and run independent review
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_HEAD: ${{ github.sha }}
           EXPECTED_BASE: 5d2660b8b56ae2f2f1139b310075531f5e53307a
         shell: bash
@@ -52,6 +54,11 @@ jobs:
 
           test "$GITHUB_REF" = "refs/heads/fix/smoke-idp-tls-minimum"
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+
+          PR_HEAD="$(gh api "repos/$GITHUB_REPOSITORY/pulls/10" --jq '.head.sha')"
+          PR_BASE="$(gh api "repos/$GITHUB_REPOSITORY/pulls/10" --jq '.base.sha')"
+          test "$PR_HEAD" = "$EXPECTED_HEAD"
+          test "$PR_BASE" = "$EXPECTED_BASE"
 
           git fetch --no-tags origin main
           ACTUAL_BASE="$(git rev-parse origin/main)"
@@ -65,44 +72,57 @@ jobs:
           echo "Changed-file summary:"
           git diff --stat "$EXPECTED_BASE...$EXPECTED_HEAD"
 
-          PROMPT="$(cat <<'PROMPT'
-          Act as an independent, adversarial security and production-readiness reviewer of pull request #10 in this repository.
+          CHANGED_FILES="$(git diff --name-only "$EXPECTED_BASE...$EXPECTED_HEAD" | LC_ALL=C sort)"
+          CHANGED_FILE_COUNT="$(printf '%s\n' "$CHANGED_FILES" | awk 'NF { count++ } END { print count + 0 }')"
+          if [ "$CHANGED_FILE_COUNT" -eq 0 ]; then
+            echo "::error::No changed files were found for the reviewed PR range."
+            exit 1
+          fi
 
-          Exact reviewed HEAD: ${EXPECTED_HEAD}
-          Exact base commit: ${EXPECTED_BASE}
-          Review the complete change set between the base and HEAD, not merely the latest commit. First enumerate all changed paths and the diff summary. Then inspect the full diffs and relevant surrounding implementation, tests, configuration and callers. Use read-only git inspection only.
+          PROMPT_TEMPLATE="$(cat <<'PROMPT'
+          Act as an independent, adversarial principal security engineer reviewing PR #10.
 
-          Review scope:
-          - Authentication, authorization, tenant isolation, session handling, cryptography and TLS minimum-version enforcement.
-          - Keycloak identity-provider configuration and signing-key rollover behavior.
-          - Docker build trust boundaries, PR-versus-main workflow permissions, DHI OIDC, credential lifetime and secret exposure.
-          - OCI manifest/config/layer digest verification, platform identity, archive parsing, Buildx metadata and artifact integrity.
-          - SBOM completeness, provenance, Grype/Trivy reconciliation, OpenVEX schema validity, component/PURL matching and fail-closed policy behavior.
-          - The CVE-2026-146837 not_affected disposition: verify that the claimed reachability evidence actually supports the policy conclusion, and identify assumptions or missing proof.
-          - Python-version matrix, dependency/security checks, branch-protection policy implementation and validator edge cases.
-          - Reference-lab determinism, isolation, browser authorization assertions, recovery behavior, flaky tests and missing regression cases.
-          - Error handling, concurrency/race conditions, unsafe defaults, logging of sensitive data and operational failure modes.
+          Exact reviewed HEAD: __EXPECTED_HEAD__
+          Exact base: __EXPECTED_BASE__
+          Changed-file count: __CHANGED_FILE_COUNT__
 
-          Do not trust the PR description, comments, prior reviews or policy prose as proof. Verify claims against implementation and tests. Distinguish confirmed defects from questions or defense-in-depth suggestions. Do not invent issues from speculative scenarios.
+          Complete changed-path inventory:
+          __CHANGED_FILES__
 
-          For every confirmed finding provide:
-          1. Severity: CRITICAL, HIGH, MEDIUM or LOW.
-          2. Exact file path and line range at this HEAD.
-          3. Concrete code/configuration evidence.
-          4. Trigger or attack/failure scenario and realistic impact.
-          5. Why existing controls/tests do not prevent it.
-          6. A technically precise remediation.
+          Review the entire base-to-HEAD change set. The path inventory above is authoritative.
+          Inspect EVERY path individually. For each path:
+          1. Inspect its complete patch with git diff "$EXPECTED_BASE...$EXPECTED_HEAD" -- <path>.
+          2. Inspect the complete current file with git show "$EXPECTED_HEAD:<path>".
+          3. Inspect directly relevant callers, consumers, tests, workflow permissions and policy/evidence readers.
+          4. Record the path in a coverage ledger only after the complete diff and current content have been inspected.
+          Do not substitute a diffstat, sampled files, representative tests, or the PR description for file-level inspection. If a patch or file is truncated, continue in smaller line ranges. Work through the complete inventory.
 
-          Inspect all changed paths, prioritizing high-risk implementation and workflow files. If the review cannot cover a path or a proof obligation, say so explicitly. Do not modify files, create patches, run repository code, install dependencies, execute tests/builds, or use network access. This is a review-only task.
+          Specific review scope:
+          - TLS: every HTTPS client and transport must explicitly enforce TLS 1.2 minimum, hostname verification and certificate verification; inspect all call sites and regression tests.
+          - OIDC/JWKS and Docker token exchange: endpoint binding, redirect behavior, token lifetime, secret exposure and TLS configuration.
+          - Release assurance: SPDX SBOM identity, externalRefs/PURL integrity, exact PURL-to-package name/version/architecture matching, generated OpenVEX subcomponents, Grype/Trivy reconciliation and fail-closed behavior.
+          - CVE-2026-146837: inspect ELF scanning, undefined symbols, all consumer dynamic strings, dlsym/dlopen/dlmopen/dlvsym paths, libc provider handling, generated runtime evidence and every policy consumer. Challenge whether the evidence supports the product-level disposition.
+          - OCI digest/manifest/layer verification, provenance, Buildx metadata, archives, DHI OIDC trust boundaries and credentials.
+          - Keycloak/JWKS rollover, authentication/authorization, tenant isolation, recovery, reference lab and browser assertions.
+          - CI matrices, CodeQL, branch protection, workflow token permissions, concurrency, error handling and test coverage.
+          - Review the Copilot workflow itself: verify it checks the actual pull-request head and returns a failing Actions conclusion for FAIL, missing, duplicate, malformed or contradictory verdict output.
 
-          End with:
-          - Exact HEAD and base SHAs reviewed.
-          - Number of changed files inspected and any not inspected.
-          - Findings grouped by severity.
-          - Verification gaps and false-positive/uncertain items separated from confirmed findings.
-          - Verdict: PASS only if there are no confirmed actionable findings and no material review-coverage gap; otherwise FAIL.
+          Do not trust policy prose, comments, previous reviews or test names as proof. Confirm each claim in implementation and test behavior. Distinguish proven defects from speculative concerns. Do not run repository code, tests, builds, install dependencies, modify files, or use network access.
+
+          For each confirmed finding, give severity, exact path/line range, concrete evidence, realistic trigger/impact, why existing controls fail, and a precise remediation. Separate verification gaps and uncertain observations.
+
+          Coverage is a release criterion: report the number of paths fully inspected, list every path not fully inspected, and explain any unreviewed proof obligation. A path is fully inspected only after its complete diff and current file content have both been read. Any uninspected or truncated path is a material coverage gap and requires FAIL.
+
+          End with exact HEAD/base SHAs, full coverage ledger, findings grouped by severity, verification gaps, and one verdict. The final non-empty line MUST be exactly one of:
+          COPILOT_REVIEW_VERDICT=PASS
+          COPILOT_REVIEW_VERDICT=FAIL
+          PASS is allowed only when every changed path is fully inspected, there are no confirmed actionable findings, no material proof/coverage gaps, and the exact PR head matches the reviewed SHA. Do not put Markdown or punctuation around the sentinel.
           PROMPT
           )"
+          PROMPT="${PROMPT_TEMPLATE/__EXPECTED_HEAD__/$EXPECTED_HEAD}"
+          PROMPT="${PROMPT/__EXPECTED_BASE__/$EXPECTED_BASE}"
+          PROMPT="${PROMPT/__CHANGED_FILE_COUNT__/$CHANGED_FILE_COUNT}"
+          PROMPT="${PROMPT/__CHANGED_FILES__/$CHANGED_FILES}"
 
           copilot -p "$PROMPT" -s \
             --allow-tool='shell(git diff:*)' \
@@ -116,11 +136,23 @@ jobs:
             echo "## Copilot independent security review"
             echo
             echo "- PR: #10"
-            echo "- Head: `$EXPECTED_HEAD`"
-            echo "- Base: `$EXPECTED_BASE`"
+            echo "- Head: $EXPECTED_HEAD"
+            echo "- Base: $EXPECTED_BASE"
+            echo "- Changed files: $CHANGED_FILE_COUNT"
             echo
             cat copilot-review.md
           } >> "$GITHUB_STEP_SUMMARY"
+
+          if ! awk '
+            NF { last = $0 }
+            /^COPILOT_REVIEW_VERDICT=(PASS|FAIL)$/ { count++; verdict = $0 }
+            END {
+              exit !(count == 1 && verdict == "COPILOT_REVIEW_VERDICT=PASS" && last == verdict)
+            }
+          ' copilot-review.md; then
+            echo "::error::Copilot did not return one final COPILOT_REVIEW_VERDICT=PASS. Review failed closed."
+            exit 1
+          fi
 
       - name: Preserve Copilot review report
         if: always()
