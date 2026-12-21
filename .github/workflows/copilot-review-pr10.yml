@@ -125,6 +125,10 @@ jobs:
 
           The coverage ledger MUST enumerate every assigned path exactly once, and for each say whether the complete diff and complete current file were inspected. The inspected count must equal the batch path count for PASS. Any uninspected/truncated path, confirmed actionable finding, or material evidence gap means FAIL.
 
+          After the human-readable ledger, emit exactly one machine-readable line for each fully inspected assigned path, using this exact format and no duplicate or extra path markers:
+          COVERAGE_PATH=<path>|DIFF=COMPLETE|FILE=COMPLETE
+          Never emit this marker for a partial or uninspected file.
+
           End with exact HEAD/base, the complete batch coverage ledger, findings, verification gaps, and the final non-empty line exactly one of:
           COPILOT_REVIEW_VERDICT=PASS
           COPILOT_REVIEW_VERDICT=FAIL
@@ -163,7 +167,20 @@ jobs:
               echo
             } >> copilot-review.md
 
-            if [ "$cli_status" -ne 0 ] || [ ! -s "$batch_report" ] || ! awk '
+            coverage_ok=1
+            for reviewed_path in "${batch_paths[@]}"; do
+              expected_marker="COVERAGE_PATH=$reviewed_path|DIFF=COMPLETE|FILE=COMPLETE"
+              marker_count="$(grep -Fxc -- "$expected_marker" "$batch_report" || true)"
+              if [ "$marker_count" != "1" ]; then
+                coverage_ok=0
+              fi
+            done
+            actual_marker_count="$(grep -c '^COVERAGE_PATH=' "$batch_report" || true)"
+            if [ "$actual_marker_count" != "${#batch_paths[@]}" ]; then
+              coverage_ok=0
+            fi
+
+            if [ "$coverage_ok" -ne 1 ] || [ "$cli_status" -ne 0 ] || [ ! -s "$batch_report" ] || ! awk '
               NF { last = $0 }
               /^COPILOT_REVIEW_VERDICT=(PASS|FAIL)$/ { count++; verdict = $0 }
               END {
