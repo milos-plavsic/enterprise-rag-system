@@ -678,6 +678,29 @@ def test_policy_review_sources_are_https():
     assert all(url.startswith("https://") for url in policy()["reviewed_against"])
 
 
+def test_release_policy_rejects_modified_not_affected_evidence():
+    candidate = policy()
+    item = next(row for row in candidate["not_affected_cves"] if row["id"] == "CVE-2026-19552")
+    item["evidence"] = "An arbitrary assertion replacing the reviewed runtime evidence."
+    with pytest.raises(ValueError, match="differs from reviewed allowlist"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
+def test_release_policy_rejects_modified_fixed_cve_evidence():
+    candidate = policy()
+    item = next(row for row in candidate["fixed_cves"] if row["id"] == "CVE-2026-147483")
+    item["evidence"] = "A different, unreviewed patch claim."
+    with pytest.raises(ValueError, match="differs from reviewed allowlist"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
+def test_release_policy_rejects_unreviewed_source_urls():
+    candidate = policy()
+    candidate["reviewed_against"].append("https://example.invalid/unreviewed-security-claim")
+    with pytest.raises(ValueError, match="exact reviewed source allowlist"):
+        evaluate_release(grype(), trivy(), policy_data=candidate)
+
+
 @pytest.mark.parametrize("scanner_type", ["apk", "wolfi", "alpine"])
 def test_apk_family_aliases_are_explicitly_canonicalized(scanner_type):
     result = evaluate_release(
