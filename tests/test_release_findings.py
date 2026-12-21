@@ -581,8 +581,14 @@ def test_release_vex_binds_runtime_components_and_justifications():
     assert statements["CVE-2026-19552"]["justification"] == "vulnerable_code_not_in_execute_path"
     assert statements["CVE-2026-119586"]["status"] == "not_affected"
     assert statements["CVE-2026-119586"]["justification"] == "vulnerable_code_not_present"
-    python_purl = "pkg:apk/wolfi/python-3.15-runtime@" + PYTHON_VERSION + "?arch=x86_64"
-    sqlite_purl = "pkg:apk/wolfi/sqlite-libs@3.55.0-r0?arch=x86_64"
+    python_purl = (
+        "pkg:apk/wolfi/python-3.15-runtime@" + PYTHON_VERSION
+        + "?arch=x86_64&distro=wolfi-20230201&upstream=python-3.15"
+    )
+    sqlite_purl = (
+        "pkg:apk/wolfi/sqlite-libs@3.55.0-r0"
+        "?arch=x86_64&distro=wolfi-20230201&upstream=sqlite"
+    )
     assert statements["CVE-2026-115559"]["products"][0]["subcomponents"][0]["@id"] == python_purl
     assert statements["CVE-2026-119586"]["products"][0]["subcomponents"][0]["@id"] == sqlite_purl
     assert SOURCE_DIGEST in statements["CVE-2026-19552"]["status_notes"]
