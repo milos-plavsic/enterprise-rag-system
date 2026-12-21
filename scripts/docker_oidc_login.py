@@ -28,6 +28,15 @@ class OIDCLoginError(RuntimeError):
     """A safe-to-display error that never includes tokens or response bodies."""
 
 
+def verified_https_context() -> ssl.SSLContext:
+    """Return a certificate- and hostname-verified TLS 1.2+ context."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
 def _read_json_response(response) -> dict:
     raw = response.read(MAX_RESPONSE_BYTES + 1)
     if len(raw) > MAX_RESPONSE_BYTES:
@@ -78,7 +87,7 @@ def _https_json_request(
         host,
         port=443,
         timeout=15,
-        context=ssl.create_default_context(),
+        context=verified_https_context(),
     )
     try:
         connection.request(method, target, body=body, headers=headers)
