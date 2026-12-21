@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import ssl
 import sys
 import time
 import urllib.error
@@ -46,6 +47,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise VerificationError("Unexpected GitHub API redirect")
 
 
+def verified_https_context() -> ssl.SSLContext:
+    """Return a certificate- and hostname-verified TLS 1.2+ context."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
 def api_get(path: str, token: str) -> object:
     # Authenticate exclusively to the fixed GitHub HTTPS API origin.
     if not path.startswith("/repos/" + REPO + "/"):
@@ -61,7 +71,7 @@ def api_get(path: str, token: str) -> object:
     )
     try:
         opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(), NoRedirect()
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=verified_https_context()), NoRedirect()
         )
         with opener.open(request, timeout=15) as response:
             if response.status != 200:
