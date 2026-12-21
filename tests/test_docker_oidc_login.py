@@ -74,6 +74,7 @@ def test_github_identity_request_uses_docker_audience_and_validated_https_host(m
     assert headers["Accept"] == "application/json"
     assert connection.context.check_hostname is True
     assert connection.context.verify_mode == login.ssl.CERT_REQUIRED
+    assert connection.context.minimum_version == login.ssl.TLSVersion.TLSv1_2
     assert connection.closed is True
 
 
