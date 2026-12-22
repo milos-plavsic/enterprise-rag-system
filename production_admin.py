@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 
 from disaster_recovery import recover, require_quarantine
-from production_runtime import deployment_lock
+from production_runtime import catalog_operation_lock, deployment_lock
 from production_store import ProductionStore, ROLES
 from rag_service import MAX_UPLOAD_BYTES, extract_pages
 
@@ -19,7 +19,7 @@ def activate_restore(active: ProductionStore, staged_path: Path) -> None:
     staged = ProductionStore(staged_path)
     if staged.path == active.path or staged.path.parent != active.path.parent:
         raise ValueError("restore requires a different staged file on the same volume")
-    with deployment_lock(active.path):
+    with deployment_lock(active.path), catalog_operation_lock(active.path):
         with active.connect() as live:
             live_release = live.execute("SELECT release FROM source_release WHERE slot=1").fetchone()
             live_history = dict(live.execute("SELECT source_key,version FROM source_history"))
@@ -94,19 +94,23 @@ def main() -> None:
         cli.error("set --database or RAG_PRODUCTION_DB")
     db = ProductionStore(args.database)
     if args.command == "init":
-        db.initialize()
+        with catalog_operation_lock(db.path):
+            db.initialize()
     elif args.command == "migrate":
-        with deployment_lock(db.path):
+        with deployment_lock(db.path), catalog_operation_lock(db.path):
             db.migrate()
     elif args.command == "sync-source":
         from document_source import sync
-        print(json.dumps(sync(db, args.directory, parser_socket=os.getenv("RAG_PARSER_SOCKET"))))
+        with catalog_operation_lock(db.path):
+            print(json.dumps(sync(db, args.directory, parser_socket=os.getenv("RAG_PARSER_SOCKET"))))
     elif args.command == "inspect":
         print(db.inspect())
     elif args.command == "grant":
-        db.set_principal(args.subject, args.role)
+        with catalog_operation_lock(db.path):
+            db.set_principal(args.subject, args.role)
     elif args.command == "revoke":
-        db.set_principal(args.subject, None)
+        with catalog_operation_lock(db.path):
+            db.set_principal(args.subject, None)
     elif args.command == "publish":
         parser = os.getenv("RAG_PARSER_SOCKET")
         if args.file.suffix.casefold() == ".pdf" and not parser:
@@ -114,12 +118,15 @@ def main() -> None:
         with args.file.open("rb") as stream:
             payload = stream.read(MAX_UPLOAD_BYTES + 1)
         pages = extract_pages(payload, args.file.suffix.casefold(), parser_socket=parser)
-        print(json.dumps(db.publish(args.title, tuple(args.role), payload, pages)))
+        with catalog_operation_lock(db.path):
+            print(json.dumps(db.publish(args.title, tuple(args.role), payload, pages)))
     elif args.command == "document-roles":
-        if not db.set_document_roles(args.source, tuple(args.role)):
-            cli.error("published document not found")
+        with catalog_operation_lock(db.path):
+            if not db.set_document_roles(args.source, tuple(args.role)):
+                cli.error("published document not found")
     elif args.command == "quarantine-restored-grants":
-        db.clear_principals_for_restore()
+        with catalog_operation_lock(db.path):
+            db.clear_principals_for_restore()
     elif args.command == "activate-restore":
         activate_restore(db, args.staged)
     elif args.command == "recover-catalog":
@@ -127,10 +134,12 @@ def main() -> None:
                             source=args.source, parser_socket=os.getenv("RAG_PARSER_SOCKET"))
         print(json.dumps({"preserved_failed_catalog": str(preserved)}))
     elif args.command == "delete":
-        if not db.delete(args.source):
-            cli.error("document not found")
+        with catalog_operation_lock(db.path):
+            if not db.delete(args.source):
+                cli.error("document not found")
     elif args.command == "backup":
-        db.backup(args.destination)
+        with catalog_operation_lock(db.path):
+            db.backup(args.destination)
 
 
 if __name__ == "__main__":

@@ -150,3 +150,14 @@ def test_restore_refuses_a_stale_source_release(lab, tmp_path):
     activate_restore(db, snapshot)
     with pytest.raises(PermissionError):
         db.query("reimbursement approval", avery)
+
+
+def test_source_manifest_rejects_duplicate_nested_role_keys(lab):
+    db, source, _, _ = lab
+    manifest = source / "manifest.json"
+    raw = manifest.read_bytes()
+    assert b'"roles":' in raw
+    manifest.chmod(0o600)
+    manifest.write_bytes(raw.replace(b'"roles":', b'"roles":[],"roles":', 1))
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        sync(db, source)

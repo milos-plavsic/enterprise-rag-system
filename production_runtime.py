@@ -71,6 +71,23 @@ def deployment_lock(database: Path) -> Iterator[None]:
         os.close(fd)
 
 
+@contextmanager
+def catalog_operation_lock(database: Path) -> Iterator[None]:
+    """Serialize catalog writers with offline restore and recovery replacement."""
+    import fcntl
+
+    path = database.resolve().with_suffix(database.suffix + ".operation.lock")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("another catalog operation is already active") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
 def store(settings: Settings) -> ProductionStore:
     return ProductionStore(settings.database)
 

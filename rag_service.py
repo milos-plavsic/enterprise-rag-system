@@ -13,6 +13,7 @@ import math
 import os
 import re
 import sqlite3
+import ssl
 import threading
 import uuid
 from contextlib import closing
@@ -26,6 +27,7 @@ from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHand
 from urllib.error import HTTPError
 
 from rank_bm25 import BM25Okapi
+from strict_json import loads as strict_json_loads
 
 from pdf_transport import parse_pdf
 from pdf_worker import MAX_BYTES as MAX_UPLOAD_BYTES, MAX_CHARS as MAX_EXTRACTED_CHARS
@@ -91,8 +93,8 @@ class TokenAuthenticator:
         if not raw:
             raise RuntimeError("RAG_API_TOKENS_JSON must be configured; refusing unauthenticated startup")
         try:
-            values = json.loads(raw)
-        except json.JSONDecodeError as exc:
+            values = strict_json_loads(raw)
+        except ValueError as exc:
             raise RuntimeError("invalid token configuration") from exc
         if not isinstance(values, dict) or not values:
             raise RuntimeError("non-empty token mapping required")
@@ -295,7 +297,7 @@ class EnterpriseRAG:
         policy_file = self.data_dir / "rbac.json"
         if not policy_file.is_file():
             raise RuntimeError("role policy missing; run python synthetic_data.py")
-        self.policy = json.loads(policy_file.read_text("utf-8"))
+        self.policy = strict_json_loads(policy_file.read_text("utf-8"))
         roles = self.policy.get("roles", {})
         if set(roles) != {"analyst", "manager", "auditor"}:
             raise RuntimeError("unknown or missing roles in policy")
@@ -524,6 +526,15 @@ def _model_answer(question: str, result: dict[str, Any]) -> dict[str, Any]:
         _model_slots.release()
 
 
+def verified_https_context() -> ssl.SSLContext:
+    """Return a certificate- and hostname-verified TLS 1.2+ context."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    return context
+
+
 def _request_model_answer(question: str, result: dict[str, Any]) -> dict[str, Any]:
     """Optional bounded synthesis; no tools, execution or automatic truth claims."""
     endpoint = os.getenv("RAG_LLM_ENDPOINT", "").strip()
@@ -565,7 +576,7 @@ def _request_model_answer(question: str, result: dict[str, Any]) -> dict[str, An
     # Do not implicitly forward questions, passages or credentials via a
     # proxy inherited from the service process environment.
     try:
-        with build_opener(ProxyHandler({}), HTTPSHandler(), NoRedirect()).open(
+        with build_opener(ProxyHandler({}), HTTPSHandler(context=verified_https_context()), NoRedirect()).open(
             request, timeout=15
         ) as response:
             content = response.read(65_537)

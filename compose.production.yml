@@ -2,17 +2,22 @@
 name: enterprise-rag
 x-runtime: &runtime
   image: ${RAG_IMAGE:?set the approved image by digest}
-  user: "10001:10001"
+  user: "${RAG_UID:-65532}:${RAG_GID:-65532}"
   init: true
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
   restart: unless-stopped
   tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+  environment:
+    LANG: C.UTF-8
+    LC_ALL: C.UTF-8
 services:
   api:
     <<: *runtime
     environment:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
       RAG_PROFILE: production
       RAG_PRODUCTION_DB: /var/lib/rag/catalog.sqlite3
       RAG_PARSER_SOCKET: /run/rag-parser/worker.sock

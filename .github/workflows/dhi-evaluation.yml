@@ -1,0 +1,481 @@
+name: DHI base image evaluation (protected main)
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  dhi_debian:
+    name: Evaluate docker-hardened-dev
+    if: github.ref == 'refs/heads/main'
+    # Stable per-candidate check context; only protected main performs private pulls.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BASE_TAG: dhi.io/python:3.12-debian13-dev
+      RUNTIME_BASE_TAG: dhi.io/python:3.12-debian13
+      PYTHON_MINOR: "3.12"
+      PACKAGE_MANAGER: dpkg
+      CANDIDATE_DOCKERFILE: Dockerfile.dhi-candidate
+      CANDIDATE: rag-evaluation:docker-hardened-dev
+      RUNTIME_UID: '10001'
+      PURGE_BUSYBOX: 'true'
+      RAG_UID: '10001'
+      RAG_GID: '10001'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned OCI identity verifier dependency
+        if: github.ref == 'refs/heads/main'
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
+      # Pull-only, short-lived Docker credentials are issued only from protected main.
+      # The Docker OIDC ruleset must match exactly:
+      # repo:milos-plavsic/enterprise-rag-system:ref:refs/heads/main
+      - name: Exchange GitHub OIDC identity for a short-lived DHI token
+        if: github.ref == 'refs/heads/main'
+        env:
+          DOCKER_ORG: ${{ vars.DOCKER_ORG }}
+          DOCKER_OIDC_CONNECTION_ID: ${{ vars.DOCKER_OIDC_CONNECTION_ID }}
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
+        run: python3 scripts/docker_oidc_login.py
+      - name: Pull and pin both DHI bases before the five-minute token expires
+        if: github.ref == 'refs/heads/main'
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
+          build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+          [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG" 2>&1 | tee evaluation/pull-runtime.log
+          runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
+          [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+          printf 'build=%s\nruntime=%s\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
+          {
+            printf 'DHI_BUILD_BASE=%s\n' "$build_base"
+            printf 'DHI_RUNTIME_BASE=%s\n' "$runtime_base"
+          } >> "$GITHUB_ENV"
+      - name: Remove the ephemeral DHI registry credential
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
+        run: |
+          docker logout dhi.io >/dev/null 2>&1 || true
+          rm -rf -- "$DOCKER_CONFIG"
+      - name: Resolve candidate and record build outcome
+        if: github.ref == 'refs/heads/main'
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          printf '%s\n' "$BASE_TAG" > evaluation/requested-base.txt
+          printf '%s\n' "$PYTHON_MINOR" > evaluation/requested-python-minor.txt
+          git rev-parse HEAD > evaluation/source-commit.txt
+          start=$(date +%s)
+          if [[ "$BASE_TAG" == current ]]; then
+            sed -n '2p' Dockerfile > evaluation/resolved-base.txt
+            docker buildx build --platform linux/amd64 --provenance=false --load --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          elif [[ -n "$RUNTIME_BASE_TAG" ]]; then
+            build_base="${DHI_BUILD_BASE:?DHI build base was not pulled and pinned}"
+            runtime_base="${DHI_RUNTIME_BASE:?DHI runtime base was not pulled and pinned}"
+            [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            docker buildx build --platform linux/amd64 --pull=false --provenance=false --load --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          else
+            docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
+            base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+            [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
+            printf '%s\n' "$base" > evaluation/resolved-base.txt
+            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER" --build-arg "RUNTIME_UID=$RUNTIME_UID" --build-arg "PURGE_BUSYBOX=$PURGE_BUSYBOX" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          fi
+          echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
+          docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
+          # Preserve the exact candidate image scanned below for independent
+          # archive/config/manifest identity verification.
+          docker save "$CANDIDATE" --output evaluation/image.tar
+      - name: Record runtime compatibility and security invariants
+        id: runtime
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          case "$PACKAGE_MANAGER" in
+            dhi-alpine)
+              docker run --rm --network none --mount "type=bind,src=$PWD/scripts/check_dhi_fips_runtime.py,dst=/check_dhi_fips_runtime.py,readonly" --entrypoint python3 "$CANDIDATE" /check_dhi_fips_runtime.py | tee evaluation/runtime.json
+              ;;
+            apk)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" \
+                --entrypoint python3 "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\n\n"); matches=[r for r in records if "P:sqlite-libs" in r.splitlines()]; assert len(matches)==1, len(matches); version=next(line[2:] for line in matches[0].splitlines() if line.startswith("V:")); match=re.match(r"^(\d+(?:\.\d+){1,2})",version); assert match, version; numbers=tuple(map(int,match.group(1).split("."))); print(json.dumps(dict(package_manager="apk",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=version,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert numbers >= (3,54,1); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==65532' | tee evaluation/runtime.json
+              ;;
+            dpkg)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" \
+                --volume "$PWD/scripts/debian_package_status.py:/tmp/debian_package_status.py:ro" \
+                --entrypoint python "$CANDIDATE" -c 'import importlib.util,json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; sys.path.insert(0,"/tmp"); from debian_package_status import parse_status; version,state=parse_status(Path("/var/lib/dpkg/status").read_text(), "libsqlite3-0"); pip_present=importlib.util.find_spec("pip") is not None; setuptools_present=importlib.util.find_spec("setuptools") is not None; print(json.dumps(dict(package_manager="dpkg",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=version,sqlite_package_status=state,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),pip_module=pip_present,setuptools_module=setuptools_present,pip_executable=shutil.which("pip"),pip3_executable=shutil.which("pip3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert version=="3.54.1-2"; assert state=="install ok installed"; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert pip_present is False; assert setuptools_present is False; assert shutil.which("pip") is None; assert shutil.which("pip3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+              ;;
+            *)
+              echo "::error::Unsupported package manager '$PACKAGE_MANAGER' for candidate '$CANDIDATE'."
+              exit 2
+              ;;
+          esac
+      - name: Exercise identical deployment smoke
+        id: smoke
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          start=$(date +%s)
+          python3 scripts/deployment_smoke.py "$CANDIDATE" 2>&1 | tee evaluation/deployment.log
+          echo "$(( $(date +%s) - start ))" > evaluation/smoke-seconds.txt
+      - name: Scan candidate (same scanner as release gate)
+        id: scan
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
+        with:
+          image: docker-archive:evaluation/image.tar
+          severity-cutoff: high
+          fail-build: false
+          output-format: json
+      - name: Bind Grype report to the exact archived candidate image
+        id: identity
+        if: steps.scan.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCAN: ${{ steps.scan.outputs.json }}
+        run: |
+          set -euo pipefail
+          cp "$SCAN" evaluation/grype.json
+          printf '%s\n' '{}' > evaluation/build-metadata.json
+          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference evaluation/image.tar 2>&1 | tee evaluation/identity.log
+      - name: Evaluate existing policy against identity-bound scan
+        id: gate
+        if: steps.identity.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python3 scripts/check_image_scan.py evaluation/grype.json 2>&1 | tee evaluation/gate.log
+      - name: Generate candidate SPDX inventory
+        id: sbom
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ${{ env.CANDIDATE }}
+          format: spdx-json
+          output-file: evaluation/image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Record outcomes without claiming release approval
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          IDENTITY: ${{ steps.identity.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          mkdir -p evaluation
+          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
+          echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
+          cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: base-evaluation-docker-hardened-dev-${{ github.sha }}
+          path: evaluation/
+          if-no-files-found: error
+      - name: Require complete evaluation evidence
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          IDENTITY: ${{ steps.identity.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          set -euo pipefail
+          # A candidate that fails a runtime, deployment-smoke, or vulnerability
+          # policy check is a valid negative evaluation, not a failed evidence run.
+          # Keep that rejection visible in outcomes.json and the job summary.
+          # The job itself fails only when the evaluation is incomplete or the
+          # evidence-generation stages (build, scan, SBOM) did not complete.
+          [[ "$BUILD" == success ]] || {
+            echo "::error::Candidate build/evidence collection failed (outcome=$BUILD)."
+            exit 1
+          }
+          for stage in RUNTIME SMOKE GATE; do
+            value="${!stage}"
+            if [[ -z "$value" || "$value" == skipped || "$value" == cancelled ]]; then
+              echo "::error::Evaluation stage $stage did not run (outcome=$value)."
+              exit 1
+            fi
+            if [[ "$value" == failure ]]; then
+              echo "::notice::Candidate rejected by $stage; negative result is retained in evaluation/outcomes.json."
+            fi
+          done
+          [[ "$IDENTITY" == success ]] || {
+            echo "::error::Candidate image identity binding failed (outcome=$IDENTITY)."
+            exit 1
+          }
+          for stage in SCAN SBOM; do
+            value="${!stage}"
+            if [[ "$value" != success ]]; then
+              echo "::error::Required evidence stage $stage did not succeed (outcome=$value)."
+              exit 1
+            fi
+          done
+          echo "Complete candidate evaluation evidence collected. A green job does not imply candidate acceptance."
+
+  dhi_alpine:
+    name: Evaluate docker-hardened-alpine
+    if: github.ref == 'refs/heads/main'
+    # Stable per-candidate check context; only protected main performs private pulls.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BASE_TAG: dhi.io/python:3.12.16-alpine3.24-dev
+      RUNTIME_BASE_TAG: dhi.io/python:3.12.16-alpine3.24
+      PYTHON_MINOR: "3.12"
+      PACKAGE_MANAGER: apk
+      CANDIDATE_DOCKERFILE: Dockerfile.dhi-alpine-candidate
+      CANDIDATE: rag-evaluation:docker-hardened-alpine
+      RUNTIME_UID: '65532'
+      PURGE_BUSYBOX: 'true'
+      RAG_UID: '65532'
+      RAG_GID: '65532'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pinned OCI identity verifier dependency
+        if: github.ref == 'refs/heads/main'
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-oci.lock
+      # Pull-only, short-lived Docker credentials are issued only from protected main.
+      # The Docker OIDC ruleset must match exactly:
+      # repo:milos-plavsic/enterprise-rag-system:ref:refs/heads/main
+      - name: Exchange GitHub OIDC identity for a short-lived DHI token
+        if: github.ref == 'refs/heads/main'
+        env:
+          DOCKER_ORG: ${{ vars.DOCKER_ORG }}
+          DOCKER_OIDC_CONNECTION_ID: ${{ vars.DOCKER_OIDC_CONNECTION_ID }}
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
+        run: python3 scripts/docker_oidc_login.py
+      - name: Pull and pin both DHI bases before the five-minute token expires
+        if: github.ref == 'refs/heads/main'
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull-build.log
+          build_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+          [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform linux/amd64 "$RUNTIME_BASE_TAG" 2>&1 | tee evaluation/pull-runtime.log
+          runtime_base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$RUNTIME_BASE_TAG")
+          [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+          printf 'build=%s\nruntime=%s\n' "$build_base" "$runtime_base" > evaluation/resolved-base.txt
+          {
+            printf 'DHI_BUILD_BASE=%s\n' "$build_base"
+            printf 'DHI_RUNTIME_BASE=%s\n' "$runtime_base"
+          } >> "$GITHUB_ENV"
+      - name: Remove the ephemeral DHI registry credential
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/dhi-registry-config
+        run: |
+          docker logout dhi.io >/dev/null 2>&1 || true
+          rm -rf -- "$DOCKER_CONFIG"
+      - name: Resolve candidate and record build outcome
+        if: github.ref == 'refs/heads/main'
+        id: build
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          printf '%s\n' "$BASE_TAG" > evaluation/requested-base.txt
+          printf '%s\n' "$PYTHON_MINOR" > evaluation/requested-python-minor.txt
+          git rev-parse HEAD > evaluation/source-commit.txt
+          start=$(date +%s)
+          if [[ "$BASE_TAG" == current ]]; then
+            sed -n '2p' Dockerfile > evaluation/resolved-base.txt
+            docker buildx build --platform linux/amd64 --provenance=false --load --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          elif [[ -n "$RUNTIME_BASE_TAG" ]]; then
+            build_base="${DHI_BUILD_BASE:?DHI build base was not pulled and pinned}"
+            runtime_base="${DHI_RUNTIME_BASE:?DHI runtime base was not pulled and pinned}"
+            [[ "$build_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            [[ "$runtime_base" =~ @sha256:[a-f0-9]{64}$ ]]
+            docker buildx build --platform linux/amd64 --pull=false --provenance=false --load --build-arg "BUILD_BASE=$build_base" --build-arg "RUNTIME_BASE=$runtime_base" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f "$CANDIDATE_DOCKERFILE" --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          else
+            docker pull --platform linux/amd64 "$BASE_TAG" 2>&1 | tee evaluation/pull.log
+            base=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BASE_TAG")
+            [[ "$base" =~ @sha256:[a-f0-9]{64}$ ]]
+            printf '%s\n' "$base" > evaluation/resolved-base.txt
+            docker buildx build --platform linux/amd64 --provenance=false --load --build-arg "BASE=$base" --build-arg "PACKAGE_MANAGER=$PACKAGE_MANAGER" --build-arg "RUNTIME_UID=$RUNTIME_UID" --build-arg "PURGE_BUSYBOX=$PURGE_BUSYBOX" --build-arg "PYTHON_MINOR=$PYTHON_MINOR" -f Dockerfile.candidate --tag "$CANDIDATE" . 2>&1 | tee evaluation/build.log
+          fi
+          echo "$(( $(date +%s) - start ))" > evaluation/build-seconds.txt
+          docker image inspect --format '{{.Id}} {{.Size}} {{.Config.User}}' "$CANDIDATE" > evaluation/image.txt
+          # Preserve the exact candidate image scanned below for independent
+          # archive/config/manifest identity verification.
+          docker save "$CANDIDATE" --output evaluation/image.tar
+      - name: Record runtime compatibility and security invariants
+        id: runtime
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          case "$PACKAGE_MANAGER" in
+            dhi-alpine)
+              docker run --rm --network none --mount "type=bind,src=$PWD/scripts/check_dhi_fips_runtime.py,dst=/check_dhi_fips_runtime.py,readonly" --entrypoint python3 "$CANDIDATE" /check_dhi_fips_runtime.py | tee evaluation/runtime.json
+              ;;
+            apk)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" \
+                --entrypoint python3 "$CANDIDATE" -c 'import json,os,re,shutil,sqlite3,sys; from pathlib import Path; records=Path("/lib/apk/db/installed").read_text().strip().split("\n\n"); matches=[r for r in records if "P:sqlite-libs" in r.splitlines()]; assert len(matches)==1, len(matches); version=next(line[2:] for line in matches[0].splitlines() if line.startswith("V:")); match=re.match(r"^(\d+(?:\.\d+){1,2})",version); assert match, version; numbers=tuple(map(int,match.group(1).split("."))); print(json.dumps(dict(package_manager="apk",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=version,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert numbers >= (3,54,1); assert shutil.which("sqlite3") is None; assert os.getuid()==os.getgid()==65532' | tee evaluation/runtime.json
+              ;;
+            dpkg)
+              docker run --rm --network none --env "EXPECTED_PYTHON_MINOR=$PYTHON_MINOR" \
+                --volume "$PWD/scripts/debian_package_status.py:/tmp/debian_package_status.py:ro" \
+                --entrypoint python "$CANDIDATE" -c 'import importlib.util,json,os,shutil,sqlite3,ssl,sys; from pathlib import Path; sys.path.insert(0,"/tmp"); from debian_package_status import parse_status; version,state=parse_status(Path("/var/lib/dpkg/status").read_text(), "libsqlite3-0"); pip_present=importlib.util.find_spec("pip") is not None; setuptools_present=importlib.util.find_spec("setuptools") is not None; print(json.dumps(dict(package_manager="dpkg",python=sys.version,sqlite=sqlite3.sqlite_version,sqlite_package_version=version,sqlite_package_status=state,openssl=ssl.OPENSSL_VERSION,uid=os.getuid(),gid=os.getgid(),sqlite_cli=shutil.which("sqlite3"),pip_module=pip_present,setuptools_module=setuptools_present,pip_executable=shutil.which("pip"),pip3_executable=shutil.which("pip3")))); assert sys.version_info[:2]==tuple(map(int,os.environ["EXPECTED_PYTHON_MINOR"].split("."))); assert sqlite3.sqlite_version_info >= (3,54,1); assert version=="3.54.1-2"; assert state=="install ok installed"; assert Path("/var/lib/dpkg/info/libsqlite3-0.list").is_file(); assert shutil.which("sqlite3") is None; assert pip_present is False; assert setuptools_present is False; assert shutil.which("pip") is None; assert shutil.which("pip3") is None; assert os.getuid()==os.getgid()==10001' | tee evaluation/runtime.json
+              ;;
+            *)
+              echo "::error::Unsupported package manager '$PACKAGE_MANAGER' for candidate '$CANDIDATE'."
+              exit 2
+              ;;
+          esac
+      - name: Exercise identical deployment smoke
+        id: smoke
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          start=$(date +%s)
+          python3 scripts/deployment_smoke.py "$CANDIDATE" 2>&1 | tee evaluation/deployment.log
+          echo "$(( $(date +%s) - start ))" > evaluation/smoke-seconds.txt
+      - name: Scan candidate (same scanner as release gate)
+        id: scan
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2 # v7
+        with:
+          image: docker-archive:evaluation/image.tar
+          severity-cutoff: high
+          fail-build: false
+          output-format: json
+      - name: Bind Grype report to the exact archived candidate image
+        id: identity
+        if: steps.scan.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCAN: ${{ steps.scan.outputs.json }}
+        run: |
+          set -euo pipefail
+          cp "$SCAN" evaluation/grype.json
+          printf '%s\n' '{}' > evaluation/build-metadata.json
+          python3 scripts/image_identity.py evaluation/build-metadata.json evaluation/grype.json "$CANDIDATE" evaluation/image.tar evaluation/image-identity.json --scanner-reference evaluation/image.tar 2>&1 | tee evaluation/identity.log
+      - name: Evaluate existing policy against identity-bound scan
+        id: gate
+        if: steps.identity.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python3 scripts/check_image_scan.py evaluation/grype.json 2>&1 | tee evaluation/gate.log
+      - name: Generate candidate SPDX inventory
+        id: sbom
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: ${{ env.CANDIDATE }}
+          format: spdx-json
+          output-file: evaluation/image.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Record outcomes without claiming release approval
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          IDENTITY: ${{ steps.identity.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          mkdir -p evaluation
+          python3 -c 'import json,os; print(json.dumps({k.lower():os.environ.get(k,"") for k in ("BUILD","RUNTIME","SMOKE","SCAN","IDENTITY","GATE","SBOM")},indent=2))' | tee evaluation/outcomes.json
+          echo 'Evaluation only. Workflow success means evidence collection, not candidate acceptance.' >> "$GITHUB_STEP_SUMMARY"
+          cat evaluation/outcomes.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: base-evaluation-docker-hardened-alpine-${{ github.sha }}
+          path: evaluation/
+          if-no-files-found: error
+      - name: Require complete evaluation evidence
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          SMOKE: ${{ steps.smoke.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          IDENTITY: ${{ steps.identity.outcome }}
+          GATE: ${{ steps.gate.outcome }}
+          SBOM: ${{ steps.sbom.outcome }}
+        run: |
+          set -euo pipefail
+          # A candidate that fails a runtime, deployment-smoke, or vulnerability
+          # policy check is a valid negative evaluation, not a failed evidence run.
+          # Keep that rejection visible in outcomes.json and the job summary.
+          # The job itself fails only when the evaluation is incomplete or the
+          # evidence-generation stages (build, scan, SBOM) did not complete.
+          [[ "$BUILD" == success ]] || {
+            echo "::error::Candidate build/evidence collection failed (outcome=$BUILD)."
+            exit 1
+          }
+          for stage in RUNTIME SMOKE GATE; do
+            value="${!stage}"
+            if [[ -z "$value" || "$value" == skipped || "$value" == cancelled ]]; then
+              echo "::error::Evaluation stage $stage did not run (outcome=$value)."
+              exit 1
+            fi
+            if [[ "$value" == failure ]]; then
+              echo "::notice::Candidate rejected by $stage; negative result is retained in evaluation/outcomes.json."
+            fi
+          done
+          [[ "$IDENTITY" == success ]] || {
+            echo "::error::Candidate image identity binding failed (outcome=$IDENTITY)."
+            exit 1
+          }
+          for stage in SCAN SBOM; do
+            value="${!stage}"
+            if [[ "$value" != success ]]; then
+              echo "::error::Required evidence stage $stage did not succeed (outcome=$value)."
+              exit 1
+            fi
+          done
+          echo "Complete candidate evaluation evidence collected. A green job does not imply candidate acceptance."

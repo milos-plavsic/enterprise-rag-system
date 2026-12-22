@@ -4,7 +4,7 @@ lab=$1
 export RAG_LAB_PATH=$lab
 python3 scripts/reference_lab.py prepare "$lab"
 # Only the lab runtime account can write the database; don't loosen host path permissions.
-sudo chown 10001:10001 "$lab/data"
+sudo chown 65532:65532 "$lab/data"
 rag=(docker compose --env-file "$lab/compose.env" -p juniper-reference -f compose.production.yml -f compose.reference.yml)
 cleanup() {
   rc=$?

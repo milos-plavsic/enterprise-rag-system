@@ -1,24 +1,39 @@
 name: Production profile
 on:
-  pull_request:
-    branches: [main]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
   push:
-    branches: [main, "hardening/**"]
+    branches: [main, "hardening/**", "fix/**"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      DOCKERFILE_PATH: Dockerfile
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - run: docker build --platform linux/amd64 --tag rag-candidate:${GITHUB_SHA} .
+      - name: Build candidate and capture immutable Buildx metadata
+        env:
+          BUILDX_METADATA_PROVENANCE: max
+        run: >-
+          test -s "$DOCKERFILE_PATH" && sha256sum "$DOCKERFILE_PATH" > rag-dockerfile.sha256 &&
+          docker buildx build --file "$DOCKERFILE_PATH" --platform linux/amd64 --load --provenance=false
+          --metadata-file rag-build-metadata.json
+          --tag rag-candidate:${GITHUB_SHA} .
+      - name: Save exact candidate Docker archive
+        run: docker save rag-candidate:${GITHUB_SHA} -o rag-image.tar
       - name: Verify SQLite runtime and absence of affected CLI
         run: >-
-          docker run --rm --network none --entrypoint python rag-candidate:${GITHUB_SHA}
-          -c 'import shutil, sqlite3; assert sqlite3.sqlite_version_info >= (3,54,1); assert shutil.which("sqlite3") is None'
+          docker run --rm --network none --entrypoint /opt/venv/bin/python rag-candidate:${GITHUB_SHA}
+          -c 'import shutil, sqlite3, ssl, sys; assert sys.version_info[:3] == (3,15,3); assert sqlite3.sqlite_version_info == (3,55,0); assert ssl.OPENSSL_VERSION.startswith("OpenSSL 4.0.4 "); assert shutil.which("sqlite3") is None; assert shutil.which("apk") is None; assert shutil.which("busybox") is None; assert shutil.which("sh") is None'
       - name: Exercise deployment, policy and restore
         run: python3 scripts/deployment_smoke.py rag-candidate:${GITHUB_SHA}
       - id: scan
@@ -28,15 +43,119 @@ jobs:
           severity-cutoff: high
           fail-build: false
           output-format: json
+      - name: Preserve raw primary scan
+        env:
+          RAG_SCAN_REPORT: ${{ steps.scan.outputs.json }}
+        run: cp "$RAG_SCAN_REPORT" rag-grype.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rag-image-scan-${{ github.sha }}
-          path: ${{ steps.scan.outputs.json }}
+          path: rag-grype.json
           if-no-files-found: error
-      - name: Enforce high and critical vulnerability gate
+      - name: Verify OCI image identity across Buildx and Grype
+        run: >-
+          python3 scripts/image_identity.py rag-build-metadata.json rag-grype.json
+          rag-candidate:${GITHUB_SHA} rag-image.tar rag-image-identity.json
+      - name: Collect glibc catopen ELF reachability evidence
+        run: |
+          set -euo pipefail
+          container_id="$(docker create rag-candidate:${GITHUB_SHA})"
+          trap 'docker rm -f "$container_id" >/dev/null 2>&1 || true' EXIT
+          docker export --output rag-runtime-rootfs.tar "$container_id"
+          python3 scripts/glibc_catopen_reachability.py rag-runtime-rootfs.tar rag-glibc-catopen-evidence.json
+          rm -f rag-runtime-rootfs.tar
+      - name: Collect isolated OpenSSL reachability evidence
+        run: |
+          docker image inspect rag-candidate:${GITHUB_SHA} > rag-image-inspect.json
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+            --entrypoint /opt/venv/bin/python \
+            --mount "type=bind,src=$PWD/scripts/openssl_reachability.py,dst=/reachability.py,readonly" \
+            --mount "type=bind,src=$PWD/scripts/strict_json.py,dst=/strict_json.py,readonly" \
+            --mount "type=bind,src=$PWD/rag-image-inspect.json,dst=/image-inspect.json,readonly" \
+            --mount "type=bind,src=$PWD/rag-glibc-catopen-evidence.json,dst=/glibc-catopen-evidence.json,readonly" \
+            rag-candidate:${GITHUB_SHA} /reachability.py /image-inspect.json /glibc-catopen-evidence.json - > rag-openssl-evidence.json
+      - name: Generate deterministic OpenVEX investigation evidence
+        run: >-
+          python3 scripts/openvex_inventory.py rag-grype.json rag-image-identity.json
+          rag-investigation.openvex.json
+      - name: Fetch immutable official OpenVEX v0.2.0 schema
+        run: |
+          set -euo pipefail
+          spec=50abcfe257f1fc36ded2a17cc78e25821958cca2
+          git init -q "$RUNNER_TEMP/openvex-spec"
+          git -C "$RUNNER_TEMP/openvex-spec" remote add origin https://github.com/openvex/spec.git
+          git -C "$RUNNER_TEMP/openvex-spec" fetch -q --depth=1 origin "$spec"
+          test "$(git -C "$RUNNER_TEMP/openvex-spec" rev-parse FETCH_HEAD)" = "$spec"
+          git -C "$RUNNER_TEMP/openvex-spec" show FETCH_HEAD:openvex_json_schema.json > openvex-0.2.0.schema.json
+      - name: Validate investigation VEX against official OpenVEX v0.2.0 schema
+        run: |
+          validator=ghcr.io/sourcemeta/jsonschema:v17.2.1@sha256:7f91686a3a13acf1306e4924b9e1c1d4a672a40846bf00fbd6a6630d282628f7
+          docker pull --platform linux/amd64 "$validator"
+          common=(--rm --platform linux/amd64 --network none --read-only --cap-drop ALL
+            --security-opt no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m)
+          docker run "${common[@]}" \
+            --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
+            "$validator" metaschema /schema.json
+          if [ -s rag-investigation.openvex.json ]; then
+            docker run "${common[@]}" \
+              --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
+              --mount "type=bind,src=$PWD/rag-investigation.openvex.json,dst=/vex.json,readonly" \
+              "$validator" validate --format-assertion /schema.json /vex.json
+          else
+            echo "No scanner findings; no investigation VEX document is emitted."
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rag-vex-investigation-${{ github.sha }}
+          path: |
+            rag-build-metadata.json
+            rag-image-identity.json
+            rag-investigation.openvex.json
+          if-no-files-found: warn
+      - name: Install Cosign for Chainguard attestation verification
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.5
+      - name: Verify and extract pinned Chainguard runtime SPDX attestation
         env:
-          RAG_SCAN_REPORT: ${{ steps.scan.outputs.json }}
-        run: python3 scripts/check_image_scan.py "$RAG_SCAN_REPORT"
+          CERTIFICATE_IDENTITY: https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main
+          CERTIFICATE_OIDC_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          BASE_IMAGE_REF="$(python3 -c 'import json; print(json.load(open("security/chainguard-python-runtime.json", encoding="utf-8"))["base_images"]["runtime"])')"
+          SOURCE_COMMIT="$(python3 -c 'import json; print(json.load(open("security/chainguard-python-runtime.json", encoding="utf-8"))["python_source_commit"])')"
+          cosign verify-attestation \
+            --type https://spdx.dev/Document \
+            --certificate-oidc-issuer="$CERTIFICATE_OIDC_ISSUER" \
+            --certificate-identity="$CERTIFICATE_IDENTITY" \
+            --output json \
+            "$BASE_IMAGE_REF" > chainguard-runtime-sbom-verified.json
+          python3 scripts/extract_chainguard_sbom.py \
+            chainguard-runtime-sbom-verified.json \
+            "$BASE_IMAGE_REF" \
+            "$SOURCE_COMMIT" \
+            "$CERTIFICATE_IDENTITY" \
+            "$CERTIFICATE_OIDC_ISSUER" \
+            chainguard-runtime.spdx.json \
+            chainguard-runtime-sbom-verification.json
+      - name: Secondary vulnerability scan of the saved candidate
+        run: bash scripts/trivy_image_scan.sh "$PWD/rag-image.tar" rag-trivy.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rag-trivy-scan-${{ github.sha }}
+          path: rag-trivy.json
+          if-no-files-found: error
+      - name: Compare independent scanner evidence
+        id: comparison
+        run: >-
+          python3 scripts/compare_image_scans.py rag-grype.json rag-trivy.json
+          rag-image-identity.json rag-scan-comparison.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && (steps.comparison.outcome == 'success' || steps.comparison.outcome == 'failure')
+        with:
+          name: rag-scan-comparison-${{ github.sha }}
+          path: rag-scan-comparison.json
+          if-no-files-found: error
       - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
         with:
           image: rag-candidate:${{ github.sha }}
@@ -44,10 +163,122 @@ jobs:
           output-file: rag.spdx.json
           upload-artifact: false
           upload-release-assets: false
+      - name: Evaluate exact evidence-backed release dispositions
+        id: release_policy
+        continue-on-error: true
+        run: >-
+          sha256sum --check rag-dockerfile.sha256 &&
+          python3 scripts/evaluate_release_findings.py
+          rag-grype.json rag-trivy.json rag-openssl-evidence.json
+          security/chainguard-python-runtime.json rag-image-identity.json --sbom rag.spdx.json
+          --base-image-sbom chainguard-runtime.spdx.json
+          --base-image-sbom-receipt chainguard-runtime-sbom-verification.json
+          --base-image-sbom-verified-attestation chainguard-runtime-sbom-verified.json
+          --dockerfile "$DOCKERFILE_PATH"
+          rag-release-decisions.json rag-release.openvex.json
+      - name: Validate reviewed release OpenVEX against official schema
+        id: validate_release_vex
+        if: always() && (steps.release_policy.outcome == 'success' || steps.release_policy.outcome == 'failure')
+        continue-on-error: true
+        run: |
+          validator=ghcr.io/sourcemeta/jsonschema:v17.2.1@sha256:7f91686a3a13acf1306e4924b9e1c1d4a672a40846bf00fbd6a6630d282628f7
+          test -s rag-release-decisions.json
+          test -s rag-release.openvex.json
+          test -s openvex-0.2.0.schema.json
+          docker run --rm --platform linux/amd64 --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+            --mount "type=bind,src=$PWD/openvex-0.2.0.schema.json,dst=/schema.json,readonly" \
+            --mount "type=bind,src=$PWD/rag-release.openvex.json,dst=/vex.json,readonly" \
+            "$validator" validate --format-assertion /schema.json /vex.json
+      - name: Require complete release evidence before preservation
+        if: always()
+        run: |
+          set -euo pipefail
+          required=(
+            rag-grype.json
+            rag-trivy.json
+            rag-image-identity.json
+            rag-build-metadata.json
+            rag-scan-comparison.json
+            rag-openssl-evidence.json
+            rag-glibc-catopen-evidence.json
+            rag.spdx.json
+            security/chainguard-python-runtime.json
+            rag-release-decisions.json
+            rag-release.openvex.json
+            Dockerfile
+            rag-dockerfile.sha256
+            openvex-0.2.0.schema.json
+            chainguard-runtime.spdx.json
+            chainguard-runtime-sbom-verification.json
+            chainguard-runtime-sbom-verified.json
+          )
+          for path in "${required[@]}"; do
+            test -s "$path" || { echo "::error::Missing required release evidence: $path"; exit 1; }
+          done
+      - name: Preserve release disposition evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rag-release-security-${{ github.sha }}
+          path: |
+            rag-grype.json
+            rag-trivy.json
+            rag-image-identity.json
+            rag-build-metadata.json
+            rag-scan-comparison.json
+            rag-openssl-evidence.json
+            rag-glibc-catopen-evidence.json
+            rag.spdx.json
+            security/chainguard-python-runtime.json
+            rag-release-decisions.json
+            rag-release.openvex.json
+            Dockerfile
+            rag-dockerfile.sha256
+            openvex-0.2.0.schema.json
+            chainguard-runtime.spdx.json
+            chainguard-runtime-sbom-verification.json
+            chainguard-runtime-sbom-verified.json
+          if-no-files-found: error
+      - name: Enforce combined fail-closed vulnerability gate
+        env:
+          POLICY_OUTCOME: ${{ steps.release_policy.outcome }}
+          VEX_OUTCOME: ${{ steps.validate_release_vex.outcome }}
+        run: |
+          [[ "$POLICY_OUTCOME" == success ]]
+          [[ "$VEX_OUTCOME" == success ]]
+      - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          image: rag-candidate:${{ github.sha }}
+          format: cyclonedx-json
+          output-file: rag.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
       - run: |
-          docker image inspect --format '{{.Id}}' rag-candidate:${GITHUB_SHA} > rag-image.id
-          docker save rag-candidate:${GITHUB_SHA} | gzip > rag-image.tar.gz
-          sha256sum rag-image.tar.gz rag-image.id rag.spdx.json > SHA256SUMS
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          from scripts.strict_json import loads as strict_json_loads
+          identity = strict_json_loads(Path("rag-image-identity.json").read_bytes())
+          digest = hashlib.sha256()
+          with Path("rag-image.tar").open("rb") as stream:
+              for block in iter(lambda: stream.read(1024 * 1024), b""):
+                  digest.update(block)
+          assert "sha256:" + digest.hexdigest() == identity["archive_sha256"]
+          Path("rag-image.id").write_text(identity["config_digest"] + "\n")
+          PY
+          gzip -n -9 -c rag-image.tar > rag-image.tar.gz
+          python3 scripts/verify_packaged_image.py rag-image.tar.gz rag-image-identity.json
+          sha256sum rag-image.tar.gz rag-image.id rag.spdx.json rag.cdx.json \
+            rag-build-metadata.json rag-image-identity.json rag-grype.json rag-trivy.json \
+            rag-scan-comparison.json rag-investigation.openvex.json rag-openssl-evidence.json \
+            rag-release-decisions.json rag-release.openvex.json \
+            Dockerfile rag-dockerfile.sha256 openvex-0.2.0.schema.json \
+            chainguard-runtime.spdx.json chainguard-runtime-sbom-verification.json \
+            chainguard-runtime-sbom-verified.json \
+            security/chainguard-python-runtime.json > SHA256SUMS
+      - name: Verify release checksum manifest
+        run: sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: rag-candidate-${{ github.sha }}
@@ -55,10 +286,29 @@ jobs:
             rag-image.tar.gz
             rag-image.id
             rag.spdx.json
+            rag.cdx.json
+            rag-build-metadata.json
+            rag-image-identity.json
+            rag-grype.json
+            rag-trivy.json
+            rag-scan-comparison.json
+            rag-investigation.openvex.json
+            rag-openssl-evidence.json
+            rag-release-decisions.json
+            rag-release.openvex.json
+            Dockerfile
+            rag-dockerfile.sha256
+            openvex-0.2.0.schema.json
+            chainguard-runtime.spdx.json
+            chainguard-runtime-sbom-verification.json
+            chainguard-runtime-sbom-verified.json
+            security/chainguard-python-runtime.json
             SHA256SUMS
           if-no-files-found: error
   attest:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Scheduled and manually dispatched default-branch builds are production
+    # candidates too; never leave their packaged artifacts without provenance.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     needs: image
     runs-on: ubuntu-latest
     permissions:
@@ -66,10 +316,52 @@ jobs:
       attestations: write
       id-token: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: rag-candidate-${{ github.sha }}
       - run: sha256sum --check SHA256SUMS
+      - name: Re-verify packaged image identity after artifact download
+        run: python3 scripts/verify_packaged_image.py rag-image.tar.gz rag-image-identity.json
       - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
         with:
-          subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json
+          subject-path: rag-image.tar.gz, rag-image.id, rag.spdx.json, rag.cdx.json, rag-build-metadata.json, rag-image-identity.json, rag-grype.json, rag-trivy.json, rag-scan-comparison.json, rag-investigation.openvex.json, rag-openssl-evidence.json, rag-release-decisions.json, rag-release.openvex.json, Dockerfile, rag-dockerfile.sha256, openvex-0.2.0.schema.json, chainguard-runtime.spdx.json, chainguard-runtime-sbom-verification.json, chainguard-runtime-sbom-verified.json, security/chainguard-python-runtime.json, SHA256SUMS
+      - name: Verify provenance subjects and source identity cryptographically
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          expected_cert_identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/production.yml@${GITHUB_REF}"
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          from scripts.strict_json import loads
+          receipt = loads(Path("rag-image-identity.json").read_bytes())
+          repository = os.environ["GITHUB_REPOSITORY"]
+          commit = os.environ["GITHUB_SHA"]
+          assert receipt.get("source_repository") == f"https://github.com/{repository}"
+          assert receipt.get("image_reference") == f"rag-candidate:{commit}"
+          assert Path("rag-image.id").read_text(encoding="utf-8").strip() == receipt.get("config_digest")
+          for field in ("archive_sha256", "config_digest", "manifest_digest"):
+              value = receipt.get(field)
+              assert isinstance(value, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", value)
+          PY
+          for subject in \
+            rag-image.tar.gz rag-image.id rag.spdx.json rag.cdx.json \
+            rag-build-metadata.json rag-image-identity.json rag-grype.json rag-trivy.json \
+            rag-scan-comparison.json rag-investigation.openvex.json rag-openssl-evidence.json \
+            rag-release-decisions.json rag-release.openvex.json \
+            Dockerfile rag-dockerfile.sha256 openvex-0.2.0.schema.json \
+            chainguard-runtime.spdx.json chainguard-runtime-sbom-verification.json \
+            chainguard-runtime-sbom-verified.json \
+            security/chainguard-python-runtime.json SHA256SUMS; do
+            echo "Verifying signed provenance for $subject"
+            gh attestation verify "$subject" \
+              --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "$expected_cert_identity" \
+              --source-digest "$GITHUB_SHA" \
+              --predicate-type "https://slsa.dev/provenance/v1"
+          done

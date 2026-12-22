@@ -1,0 +1,7 @@
+# Pinned Linux x86_64 CPython 3.11-3.15 wheels; hashes from PyPI release metadata.
+zstandard==0.26.0 \
+    --hash=sha256:419d5f49c3953c9b2989b2bfc105db06e7f0537546384ef0b8be158f5b24adf4 \
+    --hash=sha256:9ee8f2c780ebbb80bc8e801f27a75d47a9472a278fc2135cca7cec4656e53b34 \
+    --hash=sha256:11a4300b83d33dc531e33f2680750ed336af385c0b8a28152aa8b05cdfd92e82 \
+    --hash=sha256:a09cc4fdc5551e8bd28a560f74f294ec484b42c2d26de9dd14c9ae5782ab207c \
+    --hash=sha256:973a75a29051118f8dd6d373eba61b4edc608fe650fcc1dc444162dde7edc55a

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "provider": "Docker Hardened Images",
+  "public_key_file": "security/docker-dhi.pub",
+  "public_key_sha256": "sha256:1d02bbccf149283ae6288d96264dcad3fb23ee1911d90324a48eab28e4cb8a5f",
+  "upstream_repository": "https://github.com/docker-hardened-images/keyring",
+  "upstream_commit": "d6b11e0475ac7ddf74687268d16a4201a15e163f",
+  "upstream_commit_signature_verified_by_github": true,
+  "upstream_file": "publickey/dhi-2.pub",
+  "upstream_git_blob_sha": "c36915ed336385b64d4d1ab09234893526ac173e",
+  "key_status": "active",
+  "fips_predicate_type": "https://docker.com/dhi/fips/v0.1",
+  "spdx_predicate_type": "https://spdx.dev/Document",
+  "slsa_predicate_type": "https://slsa.dev/provenance/v1"
+}

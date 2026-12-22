@@ -1,0 +1,41 @@
+# Evaluation only. A successful build is not an approved release.
+# The caller resolves the public base tag to a digest before building.
+ARG BASE
+FROM ${BASE}
+USER 0:0
+ARG PACKAGE_MANAGER=apk
+ARG RUNTIME_UID=65532
+ARG PURGE_BUSYBOX=true
+RUN if [ "$PACKAGE_MANAGER" = "apk" ]; then \
+      apk update && apk upgrade --no-cache; \
+    elif [ "$PACKAGE_MANAGER" = "dpkg" ]; then \
+      apt-get update && apt-get -y upgrade --no-install-recommends && rm -rf /var/lib/apt/lists/*; \
+    else \
+      echo "Unsupported package manager: $PACKAGE_MANAGER" >&2; exit 2; \
+    fi
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 RAG_PROFILE=production
+WORKDIR /app
+ARG PYTHON_MINOR=3.12
+RUN python -c "import os, pathlib, sys; expected = tuple(map(int, '${PYTHON_MINOR}'.split('.'))); assert sys.version_info[:2] == expected; assert os.uname().machine == 'x86_64'; uid = int('${RUNTIME_UID}'); paths = [pathlib.Path('/var/lib/rag'), pathlib.Path('/run/rag-parser')]; [(p.mkdir(parents=True, exist_ok=True), p.chmod(0o700), os.chown(p, uid, uid)) for p in paths]"
+COPY requirements-runtime.lock .
+RUN ["python", "-m", "pip", "install", "--no-cache-dir", "--only-binary=:all:", "--require-hashes", "-r", "requirements-runtime.lock"]
+COPY app/ app/
+COPY identity_policy.py disaster_recovery.py document_source.py reference_ranking.py reference_answer.py auth_oidc.py pdf_worker.py pdf_transport.py pdf_daemon.py production_admin.py production_store.py production_runtime.py query_intent.py rag_service.py strict_json.py ./
+RUN python -m pip uninstall -y pip setuptools && \
+    if [ "$PACKAGE_MANAGER" = "apk" ]; then \
+      if [ "$PURGE_BUSYBOX" = "true" ]; then \
+        for package in busybox busybox-binsh apk-tools; do \
+          if apk info -e "$package" >/dev/null 2>&1; then \
+            apk del --no-cache "$package"; \
+          fi; \
+        done; \
+      fi; \
+    elif [ "$PACKAGE_MANAGER" = "dpkg" ]; then \
+      rm -rf /var/lib/apt/lists/*; \
+    else \
+      exit 2; \
+    fi
+USER ${RUNTIME_UID}:${RUNTIME_UID}
+EXPOSE 8000
+ENTRYPOINT []
+CMD ["python","-m","uvicorn","app.api:app","--host","0.0.0.0","--port","8000","--workers","1","--http","h11","--lifespan","on","--no-proxy-headers","--no-access-log","--limit-concurrency","32","--timeout-keep-alive","5","--timeout-graceful-shutdown","20"]
