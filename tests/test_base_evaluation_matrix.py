@@ -114,6 +114,36 @@ def test_dpkg_probe_uses_standard_status_database_for_all_debian_candidates() ->
     assert 'line.startswith("Status:")' not in runtime_step
 
 
+
+def test_dhi_debian_removes_build_tools_before_runtime_copy() -> None:
+    dockerfile = (ROOT / "Dockerfile.dhi-candidate").read_text(encoding="utf-8")
+    build_stage, runtime_stage = dockerfile.split(
+        "\nFROM ${RUNTIME_BASE} AS runtime\n", 1
+    )
+    install = "RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-runtime.lock"
+    uninstall = "RUN /opt/venv/bin/python -m pip uninstall -y pip setuptools"
+
+    assert install in build_stage
+    assert uninstall in build_stage
+    assert build_stage.index(uninstall) > build_stage.index(install)
+    assert "COPY --from=build /opt/venv /opt/venv" in runtime_stage
+
+
+def test_dhi_debian_runtime_probe_rejects_pip_and_setuptools() -> None:
+    workflow = DHI_WORKFLOW.read_text(encoding="utf-8")
+    runtime_step = workflow.split("id: runtime", 1)[1].split(
+        "- name: Exercise identical deployment smoke", 1
+    )[0]
+    dpkg_probe = runtime_step.split("dpkg)", 1)[1].split(";;", 1)[0]
+
+    assert 'importlib.util.find_spec("pip") is not None' in dpkg_probe
+    assert 'importlib.util.find_spec("setuptools") is not None' in dpkg_probe
+    assert "pip_present is False" in dpkg_probe
+    assert "setuptools_present is False" in dpkg_probe
+    assert 'shutil.which("pip") is None' in dpkg_probe
+    assert 'shutil.which("pip3") is None' in dpkg_probe
+
+
 def test_generic_candidate_build_dispatches_package_manager_and_runtime_uid() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
     dockerfile = (ROOT / "Dockerfile.candidate").read_text(encoding="utf-8")
